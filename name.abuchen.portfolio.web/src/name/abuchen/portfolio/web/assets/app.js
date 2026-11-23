@@ -534,7 +534,7 @@ function render() {
   renderHoldingsLive();
   renderOverviewLive();
   renderInstrument(report.instrument);
-  renderRankings(report.rankings);
+  if (!livePerformersPeriod()) renderRankings(report.rankings);
   renderWaterfall(report.waterfall);
   renderReturnsCalendar();
   if (currentRoute === 'monthly-bridge') renderMonthlyBridge();
@@ -1037,11 +1037,39 @@ function renderOverviewLive() {
     ? `${covered} IBKR position${covered === 1 ? '' : 's'} and ${fundsmithCovered} Fundsmith position${fundsmithCovered === 1 ? '' : 's'} repriced · ${delayed ? `${delayed} delayed / frozen · ` : ''}${fxCovered ? `${fxCovered} positions with IBKR FX midpoint${delayedFx ? ' (includes delayed)' : ''}; saved FX elsewhere` : 'saved FX'}; stored prices for remaining positions. Charts and longer-period performance use saved prices.`
     : `As of ${dateLabel(report.asOf)} · stored prices`);
   renderDailyPerformers(dailyAdjustments, gain, rate);
+  if (livePerformersPeriod()) {
+    const securities = dailyPerformerRows(report.rankings?.securities || [], dailyAdjustments);
+    renderRankings({ securities }, gain, rate, intraday
+      ? `Intraday estimate · current prices and FX where available${delayed || delayedFx ? ' · includes delayed data' : ''}${staleCount ? ' · includes stale data' : ''}`
+      : 'Live quotes unavailable · using saved prices');
+  }
+}
+
+function livePerformersPeriod() {
+  return currentRoute === 'performers' && report && report.asOf === report.today
+    && report.period.openingDate === report.day.openingDate;
 }
 
 function impactCell(row, impact) {
   cell(row, percentagePoints(impact), true);
   if (Number.isFinite(impact) && impact !== 0) row.lastElementChild.classList.add(impact > 0 ? 'positive' : 'negative');
+}
+
+function dailyPerformerRows(securities, adjustments) {
+  const currentHoldings = new Map();
+  if (report.asOf === report.today) {
+    for (const holding of report.holdings) if (holding.uuid && !currentHoldings.has(holding.uuid)) currentHoldings.set(holding.uuid, holding);
+  }
+  return securities.map(row => {
+    if (!Number.isSafeInteger(row.gain)) return row;
+    const holding = currentHoldings.get(row.uuid);
+    const brokerDay = holding ? brokerDayPerformance(holding) : null;
+    if (brokerDay && Number.isSafeInteger(brokerDay.gain)) return { ...row, gain: brokerDay.gain, rate: brokerDay.rate };
+    const adjustment = report.asOf === report.today ? adjustments.get(row.uuid) || 0 : 0;
+    const rate = adjustment === 0 ? row.rate : Number.isFinite(row.rate) && Number.isFinite(row.closingValueReturnFactor)
+      ? row.rate + adjustment * row.closingValueReturnFactor : null;
+    return { ...row, gain: row.gain + adjustment, rate: Number.isFinite(rate) ? rate : null };
+  });
 }
 
 function renderDailyPerformers(adjustments, totalGain, portfolioReturn) {
@@ -1053,19 +1081,7 @@ function renderDailyPerformers(adjustments, totalGain, portfolioReturn) {
     byId('daily-performers-panel').dataset.renderKey = '';
     return;
   }
-  const currentHoldings = new Map();
-  if (report.asOf === report.today) {
-    for (const holding of report.holdings) if (holding.uuid && !currentHoldings.has(holding.uuid)) currentHoldings.set(holding.uuid, holding);
-  }
-  const valid = data.securities.filter(row => Number.isSafeInteger(row.gain)).map(row => {
-    const holding = currentHoldings.get(row.uuid);
-    const brokerDay = holding ? brokerDayPerformance(holding) : null;
-    if (brokerDay && Number.isSafeInteger(brokerDay.gain)) return { ...row, gain: brokerDay.gain, rate: brokerDay.rate };
-    const adjustment = report.asOf === report.today ? adjustments.get(row.uuid) || 0 : 0;
-    const rate = adjustment === 0 ? row.rate : Number.isFinite(row.rate) && Number.isFinite(row.closingValueReturnFactor)
-      ? row.rate + adjustment * row.closingValueReturnFactor : null;
-    return { ...row, gain: row.gain + adjustment, rate: Number.isFinite(rate) ? rate : null };
-  }).filter(row => Number.isSafeInteger(row.gain));
+  const valid = dailyPerformerRows(data.securities, adjustments).filter(row => Number.isSafeInteger(row.gain));
   const unavailable = data.securities.length - valid.length;
   const compare = direction => (a, b) => direction * (a.gain - b.gain) || a.name.localeCompare(b.name) || a.uuid.localeCompare(b.uuid);
   const gainers = valid.filter(row => row.gain > 0).sort(compare(-1)).slice(0, 5);
@@ -1222,7 +1238,7 @@ function renderLiveQuotes() {
 }
 
 async function checkLiveQuotes() {
-  if (document.hidden || !['live-quotes', 'holdings', 'overview', 'instrument'].includes(currentRoute) || livePollBusy) return;
+  if (document.hidden || (!livePerformersPeriod() && !['live-quotes', 'holdings', 'overview', 'instrument'].includes(currentRoute)) || livePollBusy) return;
   livePollBusy = true;
   try {
     await pollMarket();
@@ -2106,9 +2122,9 @@ function renderWaterfall(data) {
 
 function matchesSecurity(row) { return !securitySearch || (row.name || '').toLocaleLowerCase().includes(securitySearch.toLocaleLowerCase().trim()); }
 
-function renderRankings(rankings) {
+function renderRankings(rankings, totalGain = report.period.gain, portfolioReturn = report.period.rate, source = '') {
   const key = rankingBasis;
-  const items = (rankings?.securities || []).map(row => ({ ...row, impact: portfolioImpact(row.gain, report.period.gain, report.period.rate) }));
+  const items = (rankings?.securities || []).map(row => ({ ...row, impact: portfolioImpact(row.gain, totalGain, portfolioReturn) }));
   const rows = items.filter(matchesSecurity);
   const valid = rows.filter(row => Number.isFinite(row[key]));
   const compare = direction => (a, b) => direction * (a[key] - b[key])
@@ -2143,6 +2159,7 @@ function renderRankings(rankings) {
     fill('performance-impact-body', largest, rankings ? 'No non-zero security contributions in this period.' : 'Loading security contributions…');
   }
   const neutral = valid.filter(row => row[key] === 0).length;
+  text('ranking-source', source || 'Uses saved prices and exchange rates.');
   text('ranking-summary', `${dateLabel(report.period.openingDate)} → ${dateLabel(report.period.closingDate)} · Showing ${Math.min(valid.filter(row => row[key] > 0).length, rankingLimit === 'all' ? Infinity : Number(rankingLimit))} gainers and ${Math.min(valid.filter(row => row[key] < 0).length, rankingLimit === 'all' ? Infinity : Number(rankingLimit))} decliners · ${valid.length} securities with results · ${rows.length - valid.length} unavailable for this measure · ${neutral} unchanged`);
   for (const heading of document.querySelectorAll('[data-ranking-currency]')) sortLabel(heading, `Gain / loss (${report.currency})`);
 }
@@ -2751,6 +2768,14 @@ async function load(from, to, silent = false) {
     if (requestController !== controller) return null;
     updateViewOptions(data.views);
     if (requestedView !== portfolioView) { syncRouteUrl(); return load(from, to, silent); }
+    if (currentRoute === 'performers' && data.asOf === data.today
+        && data.period.openingDate > data.day.openingDate && data.period.openingDate < data.asOf) {
+      activePreset = '1D';
+      byId('from').value = data.day.openingDate;
+      byId('to').value = data.asOf;
+      syncRouteUrl();
+      return load(data.day.openingDate, data.asOf, silent);
+    }
     const unchanged = silent && report && report.revision === data.revision && report.loadedAt === data.loadedAt
       && report.period.openingDate === data.period.openingDate && report.period.closingDate === data.period.closingDate
       && report.benchmark?.uuid === data.benchmark?.uuid && report.fxVersion === data.fxVersion
@@ -2999,7 +3024,7 @@ for (const button of document.querySelectorAll('[data-period]')) {
     load(start, end);
   });
 }
-for (const button of document.querySelectorAll('[data-ranking-basis]')) button.addEventListener('click', () => { rankingBasis = button.dataset.rankingBasis; updateChoiceButtons(); syncRouteUrl(); renderRankings(report?.rankings); });
+for (const button of document.querySelectorAll('[data-ranking-basis]')) button.addEventListener('click', () => { rankingBasis = button.dataset.rankingBasis; updateChoiceButtons(); syncRouteUrl(); refreshRankings(); });
 for (const measure of chartModes) byId('mode-' + measure).addEventListener('click', () => { mode = measure; syncRouteUrl(); drawChart(); });
 window.matchMedia('(max-width:760px)').addEventListener('change', () => {
   drawChart();
@@ -3020,7 +3045,13 @@ document.addEventListener('visibilitychange', checkLiveQuotes);
 if (!location.hash) history.replaceState({ appEntry: true, canAppBack: false, routeKey: '#/overview' }, '', '#/overview');
 enterRoute();
 
-byId('ranking-limit').addEventListener('change', event => { rankingLimit = event.target.value; syncRouteUrl(); renderRankings(report?.rankings); });
+function refreshRankings() {
+  if (!report) return;
+  if (livePerformersPeriod()) renderOverviewLive();
+  else renderRankings(report.rankings);
+}
+
+byId('ranking-limit').addEventListener('change', event => { rankingLimit = event.target.value; syncRouteUrl(); refreshRankings(); });
 byId('view-selector').addEventListener('change', event => {
   const nextView = event.target.value;
   if (!['primary', 'secondary', 'combined'].includes(nextView) || nextView === portfolioView) return;

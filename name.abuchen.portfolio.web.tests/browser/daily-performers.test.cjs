@@ -14,10 +14,11 @@ async function main() {
       const response = await route.fetch(), data = await response.json();
       security = data.holdings.find(row => row.type === 'security'); currency = data.currency;
       data.holdings = [{ ...security, shares: 1e8, quoteCurrency: currency, value: 10000, valuationFxRate: 1 }];
-      if (new URL(route.request().url()).searchParams.get('rankings') === 'day') {
-        dailyRequests++;
+      const rankings = new URL(route.request().url()).searchParams.get('rankings');
+      if (rankings === 'day' || rankings === 'true') {
+        if (rankings === 'day') dailyRequests++;
         const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-        data.dailyRankings = { securities: [
+        data[rankings === 'day' ? 'dailyRankings' : 'rankings'] = { securities: [
           { uuid: security.uuid, name: 'Alpha', gain: 300, rate: .03, closingValueReturnFactor: .0001 },
           ...Array.from({ length: 5 }, (_, i) => ({ uuid: uuid(i + 1), name: `Gain ${i}`, gain: (i + 1) * 75, rate: .01 })),
           ...Array.from({ length: 6 }, (_, i) => ({ uuid: uuid(i + 10), name: `Loss ${i}`, gain: -(i + 1) * 100, rate: -.01 })),
@@ -69,6 +70,22 @@ async function main() {
     await page.evaluate(() => { report.dailyRankings.securities = []; renderOverviewLive(); });
     assert.match(await page.locator('#daily-gainers-body').innerText(), /No gains/);
     assert.match(await page.locator('#daily-losers-body').innerText(), /No losses/);
+    const dates = await page.evaluate(() => ({ prior: report.day.openingDate, today: report.today }));
+    const yesterday = new Date(Date.parse(dates.today) - 86400000).toISOString().slice(0, 10);
+    price = 125;
+    await page.goto(`${base}/#/performers?from=${yesterday}&to=${dates.today}`);
+    const gainer = page.locator('#gainers-body tr').filter({ hasText: 'Alpha' });
+    await page.waitForFunction(() => document.querySelector('#ranking-source').textContent.includes('Intraday estimate'));
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('from'), dates.prior);
+    assert.equal(await gainer.locator('td').nth(1).innerText(), await page.evaluate(() => percent(.28)));
+    price = 75;
+    const decliner = page.locator('#decliners-body tr').filter({ hasText: 'Alpha' });
+    await decliner.waitFor();
+    assert.equal(await decliner.locator('td').nth(1).innerText(), await page.evaluate(() => percent(-.22)));
+    await page.goto(`${base}/#/performers?from=${new Date(Date.parse(dates.prior) - 86400000).toISOString().slice(0, 10)}&to=${dates.today}`);
+    await gainer.waitFor();
+    assert.equal(await gainer.locator('td').nth(1).innerText(), await page.evaluate(() => percent(.03)));
+    assert.match(await page.locator('#ranking-source').innerText(), /saved prices/);
     assert.deepEqual(errors, []);
     console.log('Overview drivers: top/bottom five, bar scale, live reordering, stale quote retention, historical fallback, empty states, drilldown and mobile passed.');
   } finally { if (page) await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); }
