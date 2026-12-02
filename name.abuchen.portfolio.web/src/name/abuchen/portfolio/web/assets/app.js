@@ -263,6 +263,8 @@ function syncRouteUrl() {
   for (const anchor of document.querySelectorAll('a[href^="#/"]:not([data-fixed-period])')) anchor.setAttribute('href', anchor.hash.split('?')[0] + filters);
   if (report) {
     periodLink('week-link', 'performance', report.week.openingDate, report.week.closingDate);
+    periodLink('month-link', 'performance', report.month.openingDate, report.month.closingDate, 'MTD');
+    periodLink('year-link', 'performance', report.year.openingDate, report.year.closingDate, 'YTD');
     const yearStart = iso(monthsBefore(report.today, 12));
     periodLink('dividend-year-link', 'dividends', yearStart, report.today, '1Y');
     byId('dividend-empty-action').hidden = report.dividends.length > 0
@@ -471,18 +473,17 @@ function render() {
   byId('demo-badge').hidden = !report.demo;
   renderTotalValue(report.totalValue);
   text('total-date', `As of ${dateLabel(report.asOf)}`);
-  for (const key of ['day', 'week']) {
+  text('day-gain', money(report.day.gain, true));
+  tone('day-gain', report.day.gain);
+  for (const key of ['day', 'week', 'month', 'year']) {
     const period = report[key];
-    if (key === 'day') {
-      text('day-gain', money(period.gain, true));
-      tone('day-gain', period.gain);
-    } else {
-      renderWeekGain(period.gain);
-    }
     text(key + '-return', percent(period.rate));
     tone(key + '-return', period.rate);
-    text(key + '-dates', `${dateLabel(period.openingDate)} → ${dateLabel(period.closingDate)}`);
   }
+  text('day-dates', `${dateLabel(report.day.openingDate)} → ${dateLabel(report.day.closingDate)}`);
+  const weekDates = `${dateLabel(report.week.openingDate)} → ${dateLabel(report.week.closingDate)}`;
+  byId('week-link').title = weekDates;
+  renderOverviewPeriodGains();
   const dividends = report.dividends.reduce((sum, dividend) => sum + dividend.net, 0);
   text('dividend-total', money(dividends));
   text('dividend-count', `${report.dividends.length} received payment${report.dividends.length === 1 ? '' : 's'}`);
@@ -702,13 +703,17 @@ function renderTotalValue(value, animate = false) {
   }
 }
 
-function renderWeekGain(gain) {
-  const cell = byId('week-gain');
-  cell.classList.toggle('value-masked', discreetMode);
-  text('week-gain', discreetMode ? '••••••' : money(gain, true));
-  tone('week-gain', discreetMode ? 0 : gain);
-  if (discreetMode) cell.setAttribute('aria-label', 'Trailing 7 days gain hidden');
-  else cell.removeAttribute('aria-label');
+function renderOverviewPeriodGains() {
+  for (const key of ['week', 'month', 'year']) {
+    const id = key + '-gain';
+    const cell = byId(id);
+    const gain = report[key].gain;
+    cell.classList.toggle('value-masked', discreetMode);
+    text(id, discreetMode ? '••••••' : money(gain, true));
+    tone(id, discreetMode ? 0 : gain);
+    if (discreetMode) cell.setAttribute('aria-label', `${byId(key + '-link').getAttribute('aria-label')} gain hidden`);
+    else cell.removeAttribute('aria-label');
+  }
 }
 
 function updateDiscreetMode() {
@@ -716,7 +721,7 @@ function updateDiscreetMode() {
   button.setAttribute('aria-pressed', String(discreetMode));
   button.title = discreetMode ? 'Show total portfolio value' : 'Hide total portfolio value';
   if (report) {
-    renderWeekGain(report.week.gain);
+    renderOverviewPeriodGains();
     renderOverviewLive();
   }
 }

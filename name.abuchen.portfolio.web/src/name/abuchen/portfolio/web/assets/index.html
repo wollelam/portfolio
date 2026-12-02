@@ -73,7 +73,17 @@
       <section data-page="overview" id="summary-view" class="cards" aria-label="Portfolio summary">
         <article class="metric"><div class="metric-heading"><p id="total-value-label">Total portfolio value</p><button id="discreet-mode" class="discreet-toggle" type="button" aria-label="Discreet mode" aria-pressed="false" title="Hide total portfolio value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="m3 3 18 18"/></svg></button></div><h2 id="total-value">—</h2><span id="total-date" class="metric-note"></span></article>
         <article class="metric"><p id="day-label">Today’s performance</p><h2 id="day-return">—</h2><div><strong id="day-gain"></strong><span id="day-dates" class="metric-note"></span></div><span id="day-live-status" class="metric-note day-live-status"></span></article>
-        <article class="metric"><p><a id="week-link" href="#/performance">Trailing 7 days</a></p><h2 id="week-gain">—</h2><div><strong id="week-return"></strong><span id="week-dates" class="metric-note"></span></div></article>
+        <article class="metric performance-metric">
+          <p id="overview-performance-label">Performance</p>
+          <table aria-labelledby="overview-performance-label">
+            <thead><tr><th scope="col">Period</th><th scope="col">Gain / loss</th><th scope="col">Return</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><a id="week-link" href="#/performance" aria-label="Trailing 7 days">7 days</a></th><td id="week-gain"></td><td id="week-return"></td></tr>
+              <tr><th scope="row"><a id="month-link" href="#/performance" aria-label="Month to date">MTD</a></th><td id="month-gain"></td><td id="month-return"></td></tr>
+              <tr><th scope="row"><a id="year-link" href="#/performance" aria-label="Year to date">YTD</a></th><td id="year-gain"></td><td id="year-return"></td></tr>
+            </tbody>
+          </table>
+        </article>
         <article class="metric"><p><a href="#/dividends">Net dividends · selected period</a></p><h2 id="dividend-total">—</h2><span id="dividend-count" class="metric-note"></span></article>
       </section>
       <section data-page="overview" id="daily-performers-panel" class="panel" aria-labelledby="daily-performers-heading" hidden>

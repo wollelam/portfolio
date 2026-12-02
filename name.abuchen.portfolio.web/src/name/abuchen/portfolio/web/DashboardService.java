@@ -94,7 +94,7 @@ final class DashboardService
     }
 
     record Dashboard(String label, String revision, String loadedAt, boolean demo, String currency, String asOf,
-                    long totalValue, Period day, Period week, Period period, List<Point> series, List<Holding> holdings,
+                    long totalValue, Period day, Period week, Period month, Period year, Period period, List<Point> series, List<Holding> holdings,
                     List<Dividend> dividends, List<String> warnings, List<BenchmarkService.Option> benchmarks,
                     BenchmarkService.Result benchmark, PriceCoverage priceCoverage, String fxVersion, Instrument instrument,
                     SecurityRankingService.Rankings rankings, SecurityRankingService.Rankings dailyRankings, Waterfall waterfall, Drawdown drawdown, String inceptionDate, String today, Map<String, String> icons, PortfolioScope.Selection scope, Map<String, List<String>> quoteKeys, List<Comparison> comparison)
@@ -597,6 +597,8 @@ final class DashboardService
         var index = index(openingDate, closingDate, warnings);
         var day = period(index(previousTradingDay(closingDate), closingDate, warnings));
         var week = period(index(closingDate.minusWeeks(1), closingDate, warnings));
+        var month = period(index(monthOpening(closingDate), closingDate, warnings));
+        var year = period(index(yearOpening(closingDate), closingDate, warnings));
         var snapshot = ClientSnapshot.create(portfolio.client(), converter, closingDate);
         long total = snapshot.getMonetaryAssets().getAmount();
         var holdings = holdings(snapshot, closingDate, warnings);
@@ -617,9 +619,7 @@ final class DashboardService
             a.getTransactions().forEach(t -> currencies.add(t.getCurrencyCode()));
         });
         portfolio.client().getSecurities().forEach(s -> currencies.add(s.getCurrencyCode()));
-        var firstDate = openingDate.isBefore(closingDate.minusWeeks(1)) ? openingDate : closingDate.minusWeeks(1);
-        if (previousTradingDay(closingDate).isBefore(firstDate))
-            firstDate = previousTradingDay(closingDate);
+        var firstDate = reportingRateStart(openingDate, closingDate);
         for (var currency : currencies)
         {
             if (currency == null || currency.equals(converter.getTermCurrency()))
@@ -646,7 +646,7 @@ final class DashboardService
         var dailyRankings = includeDailyRankings
                         ? SecurityRankingService.calculate(portfolio.client(), converter, LocalDate.parse(day.openingDate()), closingDate) : null;
         return new Dashboard(portfolio.label(), portfolio.revision(), portfolio.loadedAt().toString(), portfolio.demo(),
-                        converter.getTermCurrency(), closingDate.toString(), total, day, week, period(index), series,
+                        converter.getTermCurrency(), closingDate.toString(), total, day, week, month, year, period(index), series,
                         holdings, List.copyOf(dividends), List.copyOf(warnings), BenchmarkService.options(scope.client),
                         BenchmarkService.calculate(scope.client, converter, openingDate, closingDate, benchmark),
                         coverage, fxVersion(), instrumentId == null ? null : instrument(instrumentId, openingDate, closingDate), rankings, dailyRankings,
@@ -995,10 +995,10 @@ final class DashboardService
         var primaryIndex = index(combinedPrimary, openingDate, closingDate, warnings);
         var secondaryIndex = index(combinedSecondary, openingDate, closingDate, warnings);
         var index = combinedIndex(primaryIndex, secondaryIndex);
-        var dayIndex = combinedIndex(index(combinedPrimary, previousTradingDay(closingDate), closingDate, warnings),
-                        index(combinedSecondary, previousTradingDay(closingDate), closingDate, warnings));
-        var weekIndex = combinedIndex(index(combinedPrimary, closingDate.minusWeeks(1), closingDate, warnings),
-                        index(combinedSecondary, closingDate.minusWeeks(1), closingDate, warnings));
+        var day = combinedPeriod(previousTradingDay(closingDate), closingDate, warnings);
+        var week = combinedPeriod(closingDate.minusWeeks(1), closingDate, warnings);
+        var month = combinedPeriod(monthOpening(closingDate), closingDate, warnings);
+        var year = combinedPeriod(yearOpening(closingDate), closingDate, warnings);
         var points = new ArrayList<Point>();
         for (int ii = 0; ii < index.dates().length; ii++)
             points.add(new Point(index.dates()[ii].toString(), index.totals()[ii], finite(index.accumulated()[ii]), index.invested()[ii]));
@@ -1031,7 +1031,7 @@ final class DashboardService
                                         drawdown.maximum()));
         return new Dashboard(portfolio.label(), portfolio.revision(), portfolio.loadedAt().toString(),
                         primaryDashboard.demo() && secondaryDashboard.demo(), converter.getTermCurrency(), closingDate.toString(), total,
-                        combinedPeriod(dayIndex), combinedPeriod(weekIndex),
+                        day, week, month, year,
                         period, List.copyOf(points), holdings, List.copyOf(dividends), List.copyOf(warnings),
                         benchmarks, benchmarkResult, coverage, combinedFxVersion, instrument, rankings, dailyRankings, combinedWaterfall,
                         drawdown, inception.toString(), defaultClosingDate().toString(), iconUrls,
@@ -1226,9 +1226,22 @@ final class DashboardService
         validatedRateRanges.add(cacheKey);
     }
 
+    private LocalDate monthOpening(LocalDate closingDate)
+    {
+        return closingDate.withDayOfMonth(1).minusDays(1);
+    }
+
+    private LocalDate yearOpening(LocalDate closingDate)
+    {
+        return closingDate.withDayOfYear(1).minusDays(1);
+    }
+
     private LocalDate reportingRateStart(LocalDate openingDate, LocalDate closingDate)
     {
         var start = openingDate.isBefore(closingDate.minusWeeks(1)) ? openingDate : closingDate.minusWeeks(1);
+        var yearStart = yearOpening(closingDate);
+        if (yearStart.isBefore(start))
+            start = yearStart;
         var priorTradingDay = previousTradingDay(closingDate);
         return priorTradingDay.isBefore(start) ? priorTradingDay : start;
     }
@@ -1297,6 +1310,11 @@ final class DashboardService
             }
         }
         return new CombinedIndex(dates, totals, inbound, outbound, invested, accumulated);
+    }
+
+    private Period combinedPeriod(LocalDate from, LocalDate to, Set<String> warnings)
+    {
+        return combinedPeriod(index(combinedPrimary, from, to, warnings), index(combinedSecondary, from, to, warnings));
     }
 
     private Period combinedPeriod(CombinedIndex index)

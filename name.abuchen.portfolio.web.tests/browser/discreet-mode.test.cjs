@@ -7,9 +7,10 @@ async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage(); const errors = []; page.on('pageerror', e => errors.push(e.message));
-    let security, currency, price = 100;
+    let security, currency, periods, price = 100;
     await page.route('**/api/dashboard*', async route => {
       const response = await route.fetch(), data = await response.json();
+      periods = { month: data.month, year: data.year };
       security = data.holdings.find(h => h.type === 'security'); currency = data.currency;
       Object.assign(security, { value: 10000, shares: 1e8, quoteCurrency: currency, valuationFxRate: 1 });
       await route.fulfill({ response, json: data });
@@ -27,10 +28,24 @@ async function main() {
     assert.match(await page.locator('#week-gain').innerText(), /\d/);
     assert.match(await page.locator('h2#day-return').innerText(), /%/);
     assert.match(await page.locator('strong#day-gain').innerText(), /\d/);
+    for (const [key, preset] of [['month', 'MTD'], ['year', 'YTD']]) {
+      assert.match(await page.locator(`#${key}-gain`).innerText(), /\d/);
+      assert.match(await page.locator(`#${key}-return`).innerText(), /%/);
+      const hash = await page.locator(`#${key}-link`).getAttribute('href');
+      const params = new URLSearchParams(hash.split('?')[1]);
+      assert.match(hash, /^#\/performance\?/);
+      assert.equal(params.get('preset'), preset);
+      assert.equal(params.get('from'), periods[key].openingDate);
+      assert.equal(params.get('to'), periods[key].closingDate);
+    }
     const weekReturn = await page.locator('#week-return').innerText();
     await toggle.click();
     assert.equal(await page.locator('#week-gain').innerText(), '••••••');
     assert.equal(await page.locator('#week-return').innerText(), weekReturn);
+    for (const key of ['month', 'year']) {
+      assert.equal(await page.locator(`#${key}-gain`).innerText(), '••••••');
+      assert.match(await page.locator(`#${key}-return`).innerText(), /%/);
+    }
     assert.equal(await page.locator('#total-value').innerText(), '••••••');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('#total-value').getAttribute('aria-label'), 'Portfolio value hidden');

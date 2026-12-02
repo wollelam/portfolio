@@ -44,6 +44,34 @@ import name.abuchen.portfolio.util.Interval;
 public class DashboardServiceTest
 {
     @Test
+    public void overviewCalendarPeriodsIncludeFlowsBookedOnTheFirstDay()
+    {
+        var loaded = DemoPortfolio.create(end);
+        var cash = loaded.client().getAccounts().getFirst();
+        cash.addTransaction(new AccountTransaction(end.withDayOfYear(1).atTime(12, 0), "EUR", 50_000, null,
+                        AccountTransaction.Type.DEPOSIT));
+        cash.addTransaction(new AccountTransaction(end.withDayOfMonth(1).atTime(12, 0), "EUR", 25_000, null,
+                        AccountTransaction.Type.DEPOSIT));
+        var service = new DashboardService(loaded, clock, List.of());
+        var report = service.dashboard(end.minusWeeks(1), end);
+
+        assertEquals("2025-05-31", report.month().openingDate());
+        assertEquals("2024-12-31", report.year().openingDate());
+        assertEquals(end.toString(), report.month().closingDate());
+        assertEquals(end.toString(), report.year().closingDate());
+        assertEquals(25_000, report.month().netFlows());
+        assertEquals(75_000, report.year().netFlows());
+        assertEquals(service.dashboard(LocalDate.parse(report.month().openingDate()), end).period(), report.month());
+        assertEquals(service.dashboard(LocalDate.parse(report.year().openingDate()), end).period(), report.year());
+
+        var secondary = new DashboardService(DemoPortfolio.create(end), clock, List.of());
+        var secondaryReport = secondary.dashboard(end.minusWeeks(1), end);
+        var combined = DashboardService.combined(service, secondary).dashboard(end.minusWeeks(1), end);
+        assertEquals(report.month().gain() + secondaryReport.month().gain(), combined.month().gain());
+        assertEquals(report.year().gain() + secondaryReport.year().gain(), combined.year().gain());
+    }
+
+    @Test
     public void drawdownPurchasesUseBookedBuysEvenWhenCashIsExcluded()
     {
         var loaded = DemoPortfolio.create(end);
