@@ -77,7 +77,7 @@ final class SecurityActivityService
         return new Activity(List.copyOf(dividends), List.copyOf(transactions));
     }
 
-    private static Long reportingAmount(CurrencyConverter converter, LocalDate date, Money amount)
+    static Long reportingAmount(CurrencyConverter converter, LocalDate date, Money amount)
     {
         if (!amount.isZero() && !amount.getCurrencyCode().equals(converter.getTermCurrency())
                         && converter.getRateIfAvailable(date, amount.getCurrencyCode()).isEmpty())

@@ -129,6 +129,20 @@
             <thead><tr><th scope="col">Max loss</th><th scope="col">Peak</th><th scope="col">Trough</th><th scope="col">Recovered</th><th scope="col">Recovery time</th></tr></thead>
             <tbody id="drawdown-episodes-body"></tbody>
           </table></div>
+          <section id="drawdown-purchases" aria-labelledby="drawdown-purchases-heading" hidden>
+            <h3 id="drawdown-purchases-heading">Purchases during the drawdown</h3>
+            <p id="drawdown-purchases-status" class="subtle" role="status"></p>
+            <div id="drawdown-purchase-plot" hidden>
+              <svg id="drawdown-purchase-chart" class="time-series-chart" role="img"></svg>
+              <p id="drawdown-purchase-detail" class="subtle"></p>
+              <p id="drawdown-purchase-legend" class="subtle"></p>
+            </div>
+            <p id="drawdown-purchases-return" class="subtle" hidden></p>
+            <div class="table-scroll" hidden><table aria-labelledby="drawdown-purchases-heading">
+              <thead><tr><th>Trade date</th><th>Security</th><th class="numeric">Purchase value</th><th class="numeric">Drawdown on trade date</th><th>Timing vs. trough</th><th class="numeric">Gain/loss at episode end</th></tr></thead>
+              <tbody id="drawdown-purchases-body"></tbody>
+            </table></div>
+          </section>
           <section id="drawdown-contributions" aria-labelledby="drawdown-contributions-heading" hidden>
             <h3 id="drawdown-contributions-heading">Peak-to-trough contributions</h3>
             <p id="drawdown-contributions-status" class="subtle" role="status"></p>

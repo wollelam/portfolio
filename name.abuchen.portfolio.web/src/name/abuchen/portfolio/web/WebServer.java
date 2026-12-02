@@ -189,9 +189,18 @@ final class WebServer implements AutoCloseable
                         json(exchange, 200, service.allocationFrames(from, to, params.get("exposure")));
                         return;
                     }
+                    var purchasesTo = params.containsKey("purchasesTo") ? LocalDate.parse(params.get("purchasesTo")) : null;
+                    var purchaseValuationDate = params.containsKey("purchaseValuationDate")
+                                    ? LocalDate.parse(params.get("purchaseValuationDate")) : purchasesTo;
+                    if (purchaseValuationDate != null && (purchasesTo == null || !"contributions".equals(params.get("waterfall"))
+                                    || purchasesTo.isBefore(to) || purchaseValuationDate.isBefore(purchasesTo)
+                                    || purchaseValuationDate.isAfter(service.defaultClosingDate())))
+                        throw new IllegalArgumentException("Invalid purchase period");
                     var report = service.dashboard(from, to, params.get("benchmark"), params.get("instrument"),
                                     Boolean.parseBoolean(params.getOrDefault("rankings", "false")), params.get("waterfall"), "day".equals(params.get("rankings")));
                     var dashboard = gson.toJsonTree(report).getAsJsonObject();
+                    if (purchasesTo != null)
+                        dashboard.add("positionPurchases", gson.toJsonTree(service.positionPurchases(from, purchasesTo, purchaseValuationDate)));
                     if ("true".equals(params.get("attribution")))
                         dashboard.add("dailyAttribution", gson.toJsonTree(service.dailyAttribution(report.day())));
                     if (params.containsKey("exposure"))
@@ -251,7 +260,7 @@ final class WebServer implements AutoCloseable
         {
             var parts = pair.split("=", 2);
             var key = URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
-            if (!(key.equals("exclude") || key.equals("comparison") || key.equals("attribution") || key.equals("exposure") || key.equals("income") || key.equals("frames") || key.equals("from") || key.equals("to") || key.equals("benchmark") || key.equals("instrument") || key.equals("rankings") || key.equals("waterfall") || key.equals("view") || key.equals("currency") || key.equals("id") || key.equals("v")) || parts.length != 2
+            if (!(key.equals("exclude") || key.equals("comparison") || key.equals("attribution") || key.equals("exposure") || key.equals("income") || key.equals("frames") || key.equals("from") || key.equals("to") || key.equals("benchmark") || key.equals("instrument") || key.equals("rankings") || key.equals("waterfall") || key.equals("purchasesTo") || key.equals("purchaseValuationDate") || key.equals("view") || key.equals("currency") || key.equals("id") || key.equals("v")) || parts.length != 2
                             || params.putIfAbsent(key, URLDecoder.decode(parts[1], StandardCharsets.UTF_8)) != null)
                 throw new IllegalArgumentException("Unknown or duplicate parameter");
         }

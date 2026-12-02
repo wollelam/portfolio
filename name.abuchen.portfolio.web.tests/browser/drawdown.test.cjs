@@ -14,6 +14,11 @@ async function main() {
       const params = new URL(route.request().url()).searchParams;
       if (params.get('waterfall') === 'contributions') {
         contributionRequests.push(params);
+        if (params.get('purchasesTo') === '2025-01-31') data.positionPurchases = [
+          { date: '2025-01-18', security: 'Trough buy', currency: 'EUR', amount: 10000, reportingAmount: 10000, endingValue: 13000 },
+          { date: '2025-01-31', security: 'Later buy', currency: 'EUR', amount: 2500, reportingAmount: 2500, endingValue: 2000 }
+        ];
+        else data.positionPurchases = [];
         data.waterfall = { entries: [
           { kind: 'START', amount: 999999, label: 'Opening value' },
           { kind: 'CHANGE', amount: -600, label: 'Smaller decliner' },
@@ -58,6 +63,22 @@ async function main() {
     assert.match(await page.locator('#drawdown-gain-contributions').innerText(), /Largest offset/);
     assert.equal(contributionRequests[0].get('from'), '2025-01-01');
     assert.equal(contributionRequests[0].get('to'), '2025-01-18');
+    assert.equal(contributionRequests[0].get('purchasesTo'), '2025-01-31');
+    const purchases = page.locator('#drawdown-purchases-body tr');
+    assert.equal(await purchases.count(), 2);
+    assert.match(await purchases.first().innerText(), /Trough buy.*20%.*At trough/s);
+    assert.match(await purchases.last().innerText(), /Later buy.*10%.*13 days after/s);
+    assert.match(await page.locator('#drawdown-purchases-status').innerText(), /125.*100.*through the trough/);
+    const zoom = page.locator('#drawdown-purchase-chart');
+    const markers = zoom.locator('.drawdown-purchase-marker');
+    assert.equal(await markers.count(), 2);
+    assert.equal(await zoom.locator('.drawdown-trough-line').getAttribute('x1'), await markers.first().getAttribute('cx'));
+    assert.equal(Number(await markers.first().getAttribute('r')), 2 * Number(await markers.last().getAttribute('r')));
+    assert.match(await page.locator('#drawdown-purchase-detail').innerText(), /Jan 18.*20%.*Trough.*100/);
+    await zoom.press('End');
+    assert.match(await page.locator('#drawdown-purchase-detail').innerText(), /Jan 31.*10%.*25/);
+    assert.match(await page.locator('#drawdown-purchases-return').innerText(), /Jan 31.*25.*20%/);
+    assert.match(await purchases.first().innerText(), /30.*30%/s);
     const waterfall = await page.locator('#drawdown-waterfall-link').getAttribute('href');
     assert.match(waterfall, /#\/waterfall\?.*from=2025-01-01&to=2025-01-18&waterfall=contributions/);
     await page.locator('[data-route="overview"]').click();
@@ -75,6 +96,9 @@ async function main() {
     await rows.nth(0).getByRole('button').click();
     assert.match(await page.locator('#drawdown-detail').innerText(), /Jan 9.*24%/);
     await page.waitForFunction(() => document.querySelector('#drawdown-waterfall-link').hash.includes('from=2025-01-08&to=2025-01-09'));
+    await page.waitForFunction(() => document.querySelector('#drawdown-purchase-plot').hidden === false);
+    assert.match(await zoom.locator('text.axis-label').last().textContent(), /Jan 13/);
+    assert.equal(contributionRequests.at(-1).get('purchaseValuationDate'), '2025-01-13');
     shape = 'gaps'; await page.reload({ waitUntil: 'networkidle' });
     assert.match(await rows.nth(0).innerText(), /Jan 7.*Uncertain · data gap/s);
     assert.match(await rows.nth(1).innerText(), /Status unavailable.*Uncertain · data gap/s);

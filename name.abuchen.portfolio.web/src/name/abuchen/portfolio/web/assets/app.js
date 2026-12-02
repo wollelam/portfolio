@@ -1764,9 +1764,120 @@ function highlightDrawdownEpisode(episode) {
   }), chart.svg.querySelector('.grid-line'));
 }
 
+function renderDrawdownPurchaseChart(purchases, points, episode) {
+  const daily = new Map();
+  for (const purchase of purchases) {
+    if (!daily.has(purchase.date)) daily.set(purchase.date, { amount: 0, missing: 0, count: 0 });
+    const day = daily.get(purchase.date);
+    day.count++;
+    if (purchase.reportingAmount == null) day.missing++;
+    else day.amount += purchase.reportingAmount;
+  }
+  const start = episode.peak ?? episode.first;
+  const zoom = points.slice(start, (episode.recovery ?? episode.end) + 1);
+  const trough = points[episode.trough];
+  const describe = day => {
+    if (!day) return 'No purchases';
+    const count = `${day.count} ${day.count === 1 ? 'purchase' : 'purchases'}`;
+    const amount = day.missing === day.count ? 'FX unavailable'
+      : day.missing ? `${money(day.amount)} converted · partial FX` : money(day.amount);
+    return `${count} · ${amount}`;
+  };
+  const svg = byId('drawdown-purchase-chart');
+  const chart = new TimeSeriesChart(svg);
+  const plot = byId('drawdown-purchase-plot');
+  plot.hidden = false;
+  chart.draw({
+    points: zoom, format: percent, includeZero: true, area: true, areaBaseline: 0,
+    title: 'Selected drawdown and daily purchases',
+    description: 'Use the arrow keys to inspect daily drawdown and purchase totals. The dashed line marks the trough.',
+    output: byId('drawdown-purchase-detail'), selected: episode.trough - start,
+    extraDetail: index => {
+      const point = zoom[index];
+      return [point === trough ? 'Trough' : null, describe(daily.get(point.date))].filter(Boolean).join(' · ');
+    }
+  });
+  const troughX = chart.x(seriesTime(trough.date));
+  svg.insertBefore(svgElement('line', {
+    x1: troughX, x2: troughX, y1: chart.top, y2: chart.bottom, class: 'drawdown-trough-line',
+    'aria-hidden': true
+  }), chart.cursor);
+  const depths = new Map(zoom.map(point => [point.date, point.value]));
+  const largest = Math.max(1, ...Array.from(daily.values(), day => day.amount));
+  let missingDepth = false, missingFx = false;
+  for (const [date, day] of daily) {
+    const depth = depths.get(date);
+    missingDepth ||= !Number.isFinite(depth);
+    missingFx ||= day.missing > 0;
+    const marker = svgElement('circle', {
+      cx: chart.x(seriesTime(date)), cy: Number.isFinite(depth) ? chart.y(depth) : chart.bottom + 14,
+      r: Math.max(3, 14 * Math.sqrt(day.amount / largest)),
+      class: day.missing ? 'drawdown-purchase-marker incomplete' : 'drawdown-purchase-marker'
+    });
+    marker.append(svgElement('title', {}, `${dateLabel(date)} · ${describe(day)}`));
+    svg.append(marker);
+  }
+  const legend = [`Dashed line marks the trough on ${dateLabel(trough.date)}.`];
+  if (daily.size) legend.push('Larger circles show larger daily purchases in this episode.');
+  if (missingFx) legend.push('Hollow circles indicate missing FX.');
+  if (missingDepth) legend.push('Circles below the plot indicate missing drawdown data.');
+  text('drawdown-purchase-legend', legend.join(' '));
+}
+
+function renderDrawdownPurchases(purchases, points, episode) {
+  renderDrawdownPurchaseChart(purchases, points, episode);
+  const body = byId('drawdown-purchases-body');
+  const trough = points[episode.trough].date;
+  const depths = new Map(points.map(point => [point.date, point.value]));
+  const dates = `${dateLabel(points[episode.first].date)} – ${dateLabel(points[episode.end].date)}`;
+  let total = 0, throughTrough = 0, missing = 0;
+  let valuedCost = 0, gain = 0, valuedCount = 0;
+  for (const purchase of purchases) {
+    const row = document.createElement('tr');
+    const depth = depths.get(purchase.date);
+    const days = Math.round((seriesTime(purchase.date) - seriesTime(trough)) / 86400000);
+    const timing = days === 0 ? 'At trough' : `${Math.abs(days)} ${Math.abs(days) === 1 ? 'day' : 'days'} ${days < 0 ? 'before' : 'after'}`;
+    cell(row, dateLabel(purchase.date));
+    cell(row, purchase.security);
+    if (purchase.reportingAmount == null) {
+      missing++;
+      const original = new Intl.NumberFormat(undefined, { style: 'currency', currency: purchase.currency }).format(purchase.amount / 100);
+      cell(row, original, true, 'Reporting FX unavailable');
+    } else {
+      total += purchase.reportingAmount;
+      if (days <= 0) throughTrough += purchase.reportingAmount;
+      cell(row, money(purchase.reportingAmount), true);
+    }
+    cell(row, Number.isFinite(depth) ? percent(depth) : 'Unavailable', true);
+    cell(row, timing);
+    if (purchase.reportingAmount > 0 && Number.isFinite(purchase.endingValue)) {
+      const tradeGain = purchase.endingValue - purchase.reportingAmount;
+      valuedCost += purchase.reportingAmount;
+      gain += tradeGain;
+      valuedCount++;
+      cell(row, money(tradeGain, true), true, percent(tradeGain / purchase.reportingAmount));
+    } else cell(row, 'Unavailable', true);
+    body.append(row);
+  }
+  body.closest('.table-scroll').hidden = !purchases.length;
+  const totals = missing === purchases.length ? 'Reporting currency totals unavailable'
+    : `${money(total)} purchased · ${money(throughTrough)} through the trough`;
+  const fxNote = missing ? ` · Missing FX for ${missing} ${missing === 1 ? 'purchase' : 'purchases'}` : '';
+  const returnNote = byId('drawdown-purchases-return');
+  returnNote.hidden = !purchases.length;
+  const end = dateLabel(points[episode.recovery ?? episode.end].date);
+  const result = valuedCount ? `${money(gain, true)} (${percent(gain / valuedCost)})` : 'Unavailable';
+  const coverage = valuedCount < purchases.length ? ` · Valued ${valuedCount} of ${purchases.length} purchases` : '';
+  const endpoint = episode.recovery == null ? 'Through' : 'At recovery on';
+  returnNote.textContent = `${endpoint} ${end} · ${result}${coverage}. Price and currency gain/loss if the shares were held through that date, excluding dividends, fees and taxes.`;
+  const gapNote = episode.gap ? ' · Drawdown data has gaps' : '';
+  text('drawdown-purchases-status', `${dates} · ${purchases.length ? totals + fxNote : 'No purchases in this episode.'}${gapNote}`);
+}
+
 async function showDrawdownContributions(episode, points) {
   const panel = byId('drawdown-contributions');
   panel.hidden = !episode;
+  byId('drawdown-purchases').hidden = !episode;
   if (!episode) {
     drawdownContributionRequest?.controller.abort();
     drawdownContributionRequest = null;
@@ -1776,13 +1887,21 @@ async function showDrawdownContributions(episode, points) {
   const params = new URLSearchParams({ view: portfolioView, from, to, waterfall: 'contributions' });
   if (reportingCurrencies.includes(reportingCurrency)) params.set('currency', reportingCurrency);
   if (excludedGroups.size) params.set('exclude', [...excludedGroups].sort().join(','));
-  const key = JSON.stringify([report.revision, report.loadedAt, report.fxVersion, params.toString()]);
+  const purchaseParams = new URLSearchParams(params);
+  purchaseParams.set('purchasesTo', points[episode.end].date);
+  purchaseParams.set('purchaseValuationDate', points[episode.recovery ?? episode.end].date);
+  const key = JSON.stringify([report.revision, report.loadedAt, report.fxVersion, purchaseParams.toString()]);
   if (drawdownContributionRequest?.key === key && !drawdownContributionRequest.controller.signal.aborted) return;
   drawdownContributionRequest?.controller.abort();
   const controller = new AbortController();
   drawdownContributionRequest = { key, controller };
 
   const losses = byId('drawdown-loss-contributions'), gains = byId('drawdown-gain-contributions');
+  byId('drawdown-purchase-plot').hidden = true;
+  byId('drawdown-purchases-return').hidden = true;
+  const purchaseBody = byId('drawdown-purchases-body');
+  purchaseBody.replaceChildren();
+  purchaseBody.closest('.table-scroll').hidden = true;
   losses.replaceChildren();
   gains.replaceChildren();
   const lists = panel.querySelector('.drawdown-contribution-lists');
@@ -1790,19 +1909,23 @@ async function showDrawdownContributions(episode, points) {
   const link = byId('drawdown-waterfall-link');
   link.hidden = !from;
   if (!from) {
+    text('drawdown-purchases-status', 'The peak date is unavailable for this episode.');
     text('drawdown-contributions-status', 'The peak date is unavailable for this episode.');
     return;
   }
   link.href = `#/waterfall?${params}`;
   const dates = `${dateLabel(from)} – ${dateLabel(to)}`;
   text('drawdown-contributions-status', `${dates} · Calculating contributions…`);
+  text('drawdown-purchases-status', 'Loading purchases…');
   try {
-    const response = await fetch(`/api/dashboard?${params}`, { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]) });
+    const response = await fetch(`/api/dashboard?${purchaseParams}`, { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]) });
     const data = await response.json();
     if (controller.signal.aborted) return;
     if (!response.ok || !data.waterfall?.entries) throw new Error(data.message || data.waterfall?.message || 'Contributions are unavailable.');
     if (data.revision !== report.revision || data.loadedAt !== report.loadedAt || data.fxVersion !== report.fxVersion)
       throw new Error('The portfolio changed. Refresh this page or open the full waterfall.');
+    if (Array.isArray(data.positionPurchases)) renderDrawdownPurchases(data.positionPurchases, points, episode);
+    else text('drawdown-purchases-status', 'Purchase details are unavailable.');
     const changes = data.waterfall.entries.filter(entry => entry.kind === 'CHANGE' && entry.amount !== 0);
     for (const [list, sign] of [[losses, -1], [gains, 1]]) {
       const top = changes.filter(entry => Math.sign(entry.amount) === sign)
@@ -1826,6 +1949,7 @@ async function showDrawdownContributions(episode, points) {
   } catch (error) {
     if (controller.signal.aborted) return;
     drawdownContributionRequest = null;
+    text('drawdown-purchases-status', 'Purchase details are unavailable.');
     text('drawdown-contributions-status', `${dates} · ${error.name === 'TimeoutError' ? 'Contribution request timed out.' : error.message}`);
   }
 }

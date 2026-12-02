@@ -157,11 +157,17 @@ final class PortfolioScope
         return new Selection(List.copyOf(options), excluded);
     }
 
-    Client filter(List<String> excluded)
+    Map<Object, Integer> excludedGroupWeights(List<String> excluded)
     {
         var removed = new HashMap<Object, Integer>();
         excluded.stream().filter(groups::containsKey).forEach(id -> groups.get(id)
                         .forEach((element, weight) -> removed.merge(element, weight, Math::max)));
+        return removed;
+    }
+
+    Client filter(List<String> excluded)
+    {
+        var removed = excludedGroupWeights(excluded);
         var portfolios = client.getPortfolios().stream()
                         .filter(p -> removed.getOrDefault(p, 0) < Classification.ONE_HUNDRED_PERCENT).toList();
         var accounts = client.getAccounts().stream()

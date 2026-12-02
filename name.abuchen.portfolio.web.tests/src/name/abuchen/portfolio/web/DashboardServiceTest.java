@@ -23,6 +23,7 @@ import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.SecurityEvent;
+import name.abuchen.portfolio.model.SecurityPrice;
 import name.abuchen.portfolio.model.Transaction;
 import name.abuchen.portfolio.money.CurrencyConverterImpl;
 import name.abuchen.portfolio.money.ExchangeRate;
@@ -30,6 +31,7 @@ import name.abuchen.portfolio.money.ExchangeRateProvider;
 import name.abuchen.portfolio.money.ExchangeRateProviderFactory;
 import name.abuchen.portfolio.money.ExchangeRateTimeSeries;
 import name.abuchen.portfolio.money.Money;
+import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.money.impl.ExchangeRateTimeSeriesImpl;
 import name.abuchen.portfolio.snapshot.ClientPerformanceSnapshot;
 import name.abuchen.portfolio.snapshot.ClientSnapshot;
@@ -41,6 +43,41 @@ import name.abuchen.portfolio.util.Interval;
 @SuppressWarnings("nls")
 public class DashboardServiceTest
 {
+    @Test
+    public void drawdownPurchasesUseBookedBuysEvenWhenCashIsExcluded()
+    {
+        var loaded = DemoPortfolio.create(end);
+        var depot = loaded.client().getPortfolios().getFirst();
+        var cash = depot.getReferenceAccount();
+        var security = loaded.client().getSecurities().getFirst();
+        var from = end.minusDays(3);
+        var tradeDate = end.minusDays(1);
+        security.addPrice(new SecurityPrice(tradeDate, Values.Quote.factorize(100)));
+        security.addPrice(new SecurityPrice(end, Values.Quote.factorize(140)));
+        var buy = new BuySellEntry(depot, cash);
+        buy.setType(PortfolioTransaction.Type.BUY);
+        buy.setDate(tradeDate.atTime(12, 0));
+        buy.setSecurity(security);
+        buy.setShares(Values.Share.factorize(1000));
+        buy.setMonetaryAmount(Money.of("EUR", 12_000_100));
+        buy.getPortfolioTransaction().addUnit(new Transaction.Unit(Transaction.Unit.Type.FEE, Money.of("EUR", 100)));
+        buy.insert();
+        cash.addTransaction(new AccountTransaction(end.atTime(13, 0), "EUR", 100_000, null,
+                        AccountTransaction.Type.DEPOSIT));
+
+        var service = new DashboardService(loaded, clock, List.of());
+        var expected = List.of(new DashboardService.PositionPurchase(tradeDate.toString(), security.getName(),
+                        "EUR", 12_000_000, 12_000_000L, 14_000_000L));
+        assertEquals(expected, service.positionPurchases(from, tradeDate, end));
+        assertEquals(expected, service.excluding("a-" + cash.getUUID()).positionPurchases(from, tradeDate, end));
+        assertTrue(service.excluding("p-" + depot.getUUID()).positionPurchases(from, tradeDate, end).isEmpty());
+        assertTrue(service.positionPurchases(from, tradeDate.minusDays(1), end).isEmpty());
+        assertTrue(service.positionPurchases(tradeDate, end, end).isEmpty());
+
+        var secondary = new DashboardService(DemoPortfolio.create(end), clock, List.of());
+        assertEquals(expected, DashboardService.combined(secondary, service).positionPurchases(from, tradeDate, end));
+    }
+
     @Test
     public void dailyAttributionLeavesChangedCashBalancesUnallocated()
     {

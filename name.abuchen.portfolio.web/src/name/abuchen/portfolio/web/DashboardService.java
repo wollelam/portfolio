@@ -14,13 +14,16 @@ import java.util.stream.Stream;
 
 import name.abuchen.portfolio.model.Account;
 import name.abuchen.portfolio.model.AccountTransaction;
+import name.abuchen.portfolio.model.Classification;
 import name.abuchen.portfolio.model.ClientFactory;
+import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.SecurityPrice;
 import name.abuchen.portfolio.model.Transaction.Unit.Type;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.CurrencyConverterImpl;
 import name.abuchen.portfolio.money.ExchangeRateProviderFactory;
+import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Quote;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.snapshot.ClientPerformanceSnapshot;
@@ -28,6 +31,7 @@ import name.abuchen.portfolio.snapshot.ClientSnapshot;
 import name.abuchen.portfolio.snapshot.filter.ReadOnlyAccount;
 import name.abuchen.portfolio.snapshot.PerformanceBreakdown;
 import name.abuchen.portfolio.snapshot.PerformanceIndex;
+import name.abuchen.portfolio.snapshot.SecurityPosition;
 import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceSnapshot;
 import name.abuchen.portfolio.util.Interval;
 import name.abuchen.portfolio.util.TradeCalendarManager;
@@ -763,6 +767,71 @@ final class DashboardService
                             canonical == null ? holding.id() : canonical, totals[1], holding.quoteCurrency(), holding.symbol(), holding.valuationFxRate(), holding.valuationParts()));
         }
         return result.stream().sorted(Comparator.comparingLong(Holding::value).reversed()).toList();
+    }
+
+    record PositionPurchase(String date, String security, String currency, long amount, Long reportingAmount,
+                    Long endingValue)
+    {
+    }
+
+    List<PositionPurchase> positionPurchases(LocalDate from, LocalDate to, LocalDate valuationDate)
+    {
+        var purchases = new ArrayList<PositionPurchase>();
+        collectPositionPurchases(from, to, valuationDate, purchases);
+        purchases.sort(Comparator.comparing(PositionPurchase::date).thenComparing(PositionPurchase::security));
+        return List.copyOf(purchases);
+    }
+
+    private void collectPositionPurchases(LocalDate from, LocalDate to, LocalDate valuationDate,
+                    List<PositionPurchase> purchases)
+    {
+        if (combinedPrimary != null)
+        {
+            combinedPrimary.collectPositionPurchases(from, to, valuationDate, purchases);
+            combinedSecondary.collectPositionPurchases(from, to, valuationDate, purchases);
+            return;
+        }
+
+        // Use the original bookings. Native performance filters can turn buys into deliveries
+        // when the corresponding cash account is outside the selected scope.
+        var groups = scope.excludedGroupWeights(exclusions);
+        var classifications = scope.excludedClassWeights(exclusions);
+        double fullWeight = Classification.ONE_HUNDRED_PERCENT;
+        for (var depot : scope.client.getPortfolios())
+        {
+            double depotWeight = 1 - groups.getOrDefault(depot, 0) / fullWeight;
+            if (depotWeight <= 0)
+                continue;
+            for (var trade : depot.getTransactions())
+            {
+                if (trade.getType() != PortfolioTransaction.Type.BUY || trade.getShares() <= 0
+                                || trade.getSecurity() == null)
+                    continue;
+                var date = trade.getDateTime().toLocalDate();
+                if (!date.isAfter(from) || date.isAfter(to))
+                    continue;
+                var security = trade.getSecurity();
+                double securityWeight = 1 - classifications.getOrDefault(security, 0) / fullWeight;
+                long amount = Math.round(trade.getGrossValueAmount() * depotWeight * securityWeight);
+                if (amount <= 0)
+                    continue;
+                var currency = trade.getCurrencyCode();
+                var reportingAmount = SecurityActivityService.reportingAmount(converter, date, Money.of(currency, amount));
+                Long endingValue = null;
+                if (security.getCurrencyCode() != null)
+                {
+                    var price = security.getSecurityPrice(valuationDate);
+                    if (price.getValue() > 0 && !price.getDate().isBefore(date) && !price.getDate().isAfter(valuationDate))
+                    {
+                        var value = new SecurityPosition(security, converter, price, List.of(trade)).calculateValue();
+                        var scopedValue = Money.of(value.getCurrencyCode(), Math.round(value.getAmount() * depotWeight * securityWeight));
+                        endingValue = SecurityActivityService.reportingAmount(converter, valuationDate, scopedValue);
+                    }
+                }
+                purchases.add(new PositionPurchase(date.toString(), security.getName(), currency, amount,
+                                reportingAmount, endingValue));
+            }
+        }
     }
 
     private Drawdown drawdown(PerformanceIndex index)
