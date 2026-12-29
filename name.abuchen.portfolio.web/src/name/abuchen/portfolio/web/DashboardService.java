@@ -68,10 +68,14 @@ final class DashboardService
     {
     }
 
+    record EntryPrice(String date, long shares, long nativePrice, long reportingPrice)
+    {
+    }
+
     record Instrument(String uuid, String name, String currency, double quoteScale, long shares, Long value, String quoteDate,
                     Double twror, Double irr, Long gain, long dividends, List<InstrumentPoint> prices,
                     Map<String, List<InstrumentPoint>> sourcePrices, String message,
-                    SecurityActivityService.Activity activity, List<ReturnPoint> totalReturn, List<ChartEvent> events)
+                    SecurityActivityService.Activity activity, List<ReturnPoint> totalReturn, List<ChartEvent> events, List<EntryPrice> entryPrices)
     {
     }
 
@@ -876,7 +880,7 @@ final class DashboardService
         if (security == null)
             return new Instrument(uuid, null, null, Values.Quote.divider(), 0, null, null, null, null, null, 0, List.of(), Map.of(),
                             "This instrument is no longer available in the loaded portfolio.", SecurityActivityService.empty(),
-                            List.of(), List.of());
+                            List.of(), List.of(), List.of());
 
         var sourceIds = combinedSecurityGroups.get(uuid);
         if (sourceIds != null && sourceIds.size() > 1)
@@ -889,7 +893,7 @@ final class DashboardService
             return new Instrument(uuid, security.getName(), security.getCurrencyCode(), Values.Quote.divider(), shares,
                             value, null, null, null, null, 0, List.of(), Map.of(),
                             "This combined holding uses source-specific saved prices.",
-                            SecurityActivityService.empty(), List.of(), List.of());
+                            SecurityActivityService.empty(), List.of(), List.of(), List.of());
         }
 
         var atEnd = ClientSnapshot.create(portfolio.client(), converter, closingDate);
@@ -924,7 +928,49 @@ final class DashboardService
                                         : "No stored quote on or before the selected closing date is usable; valuation and period performance are unavailable.") :
                                         points.isEmpty() ? "No stored quotes in the selected period." : null,
                         SecurityActivityService.calculate(portfolio.client(), security, converter, openingDate, closingDate),
-                        chart.totalReturn(), chart.events());
+                        chart.totalReturn(), chart.events(), entryPrices(security, openingDate, closingDate));
+    }
+
+    private List<EntryPrice> entryPrices(Security security, LocalDate start, LocalDate end)
+    {
+        if (security.getCurrencyCode() == null)
+            return List.of();
+
+        var nativeCurrency = converter.with(security.getCurrencyCode());
+        var trades = portfolio.client().getPortfolios().stream().flatMap(p -> p.getTransactions().stream())
+                        .filter(t -> security.equals(t.getSecurity()) && !t.getDateTime().toLocalDate().isAfter(end))
+                        .sorted(Comparator.comparing(PortfolioTransaction::getDateTime)).toList();
+        var history = new LinkedHashMap<String, EntryPrice>();
+        long shares = 0;
+        double nativePrice = 0;
+        double reportingPrice = 0;
+        double scale = Values.Share.factor() * (double) Values.Quote.factorToMoney();
+        for (var trade : trades)
+        {
+            switch (trade.getType())
+            {
+                case BUY, DELIVERY_INBOUND ->
+                {
+                    long total = shares + trade.getShares();
+                    if (total <= 0)
+                        continue;
+                    nativePrice = (nativePrice * shares + trade.getGrossValue(nativeCurrency).getAmount() * scale) / total;
+                    reportingPrice = (reportingPrice * shares + trade.getGrossValue(converter).getAmount() * scale) / total;
+                    shares = total;
+                }
+                case SELL, DELIVERY_OUTBOUND -> shares = Math.max(0, shares - trade.getShares());
+                default ->
+                {
+                    continue;
+                }
+            }
+            // Collapse earlier trades into the opening balance and same-day trades into one closing level.
+            var date = trade.getDateTime().toLocalDate();
+            var key = (date.isBefore(start) ? start : date).toString();
+            history.put(key, new EntryPrice(key, shares, shares == 0 ? 0 : Math.round(nativePrice),
+                            shares == 0 ? 0 : Math.round(reportingPrice)));
+        }
+        return List.copyOf(history.values());
     }
 
     static InstrumentPoint instrumentPoint(SecurityPrice price, String currency, CurrencyConverter converter)
@@ -1383,7 +1429,7 @@ final class DashboardService
             return primaryInstrument != null ? primaryInstrument : secondaryInstrument != null ? secondaryInstrument
                             : new Instrument(uuid, null, null, Values.Quote.divider(), 0, null, null, null, null, null, 0,
                                             List.of(), Map.of(), "This instrument is no longer available in the loaded portfolio.",
-                                            SecurityActivityService.empty(), List.of(), List.of());
+                                            SecurityActivityService.empty(), List.of(), List.of(), List.of());
         var name = primaryInstrument != null ? primaryInstrument.name() : secondaryInstrument == null ? null : secondaryInstrument.name();
         var currency = primaryInstrument != null ? primaryInstrument.currency() : secondaryInstrument == null ? null : secondaryInstrument.currency();
         var shares = (primaryInstrument == null ? 0 : primaryInstrument.shares()) + (secondaryInstrument == null ? 0 : secondaryInstrument.shares());
@@ -1438,7 +1484,38 @@ final class DashboardService
                         : "Performance and activity combine both source holdings; price histories are shown separately by source.";
         return new Instrument(uuid, name, currency, Values.Quote.divider(), shares, value, quoteDate, twror, null,
                         gain, dividends, List.of(), Map.copyOf(sourcePrices), message, activity,
-                        List.copyOf(combinedReturn), events);
+                        List.copyOf(combinedReturn), events, combinedEntry(primaryInstrument, secondaryInstrument));
+    }
+
+    private static List<EntryPrice> combinedEntry(Instrument first, Instrument second)
+    {
+        if (first == null)
+            return second == null ? List.of() : second.entryPrices();
+        if (second == null)
+            return first.entryPrices();
+        if (!java.util.Objects.equals(first.currency(), second.currency()))
+            return List.of();
+
+        var left = first.entryPrices();
+        var right = second.entryPrices();
+        var dates = Stream.concat(left.stream(), right.stream()).map(EntryPrice::date).distinct().sorted().toList();
+        var result = new ArrayList<EntryPrice>();
+        var a = new EntryPrice("", 0, 0, 0);
+        var b = a;
+        int i = 0;
+        int j = 0;
+        for (var date : dates)
+        {
+            if (i < left.size() && left.get(i).date().equals(date))
+                a = left.get(i++);
+            if (j < right.size() && right.get(j).date().equals(date))
+                b = right.get(j++);
+            long shares = a.shares() + b.shares();
+            double weight = shares == 0 ? 0 : (double) a.shares() / shares;
+            result.add(new EntryPrice(date, shares, Math.round(a.nativePrice() * weight + b.nativePrice() * (1 - weight)),
+                            Math.round(a.reportingPrice() * weight + b.reportingPrice() * (1 - weight))));
+        }
+        return List.copyOf(result);
     }
 
     private List<InstrumentPoint> sourcePrices(DashboardService service, String uuid, LocalDate from, LocalDate to)

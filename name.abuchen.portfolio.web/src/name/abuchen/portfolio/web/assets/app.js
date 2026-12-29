@@ -2433,12 +2433,34 @@ function renderInstrument(instrument) {
       line.sort((a, b) => a.date.localeCompare(b.date));
     }
   }
+  const entries = (instrument.entryPrices || []).map(entry => ({
+    date: entry.date, value: entry.shares > 0 ? (converted ? entry.reportingPrice : entry.nativePrice) / instrument.quoteScale : null
+  }));
+  if (!totalReturn && points.some(p => Number.isFinite(p.value)) && entries.some(p => Number.isFinite(p.value))) {
+    const segments = [];
+    for (const [index, entry] of entries.entries()) {
+      if (!Number.isFinite(entry.value)) continue;
+      const date = entries[index + 1]?.date || report.period.closingDate;
+      segments.push(entry, { date, value: entry.value }, { date, value: null });
+    }
+    sourceSeries.push({ name: 'Average entry', className: 'instrument-entry', points: segments,
+      sampleAt: date => entries.findLast(entry => entry.date <= date) });
+    const latest = entries.at(-1);
+    const level = Number.isFinite(latest.value) ? ` · ${format(latest.value)} at period end` : '';
+    byId('instrument-chart-explanation').prepend(`Dashed line · Average entry excluding fees and taxes${level}. `);
+  }
   instrumentChart.draw({ points: totalReturn ? (instrument.totalReturn || []) : points, primaryClass: totalReturn ? 'chart-line' : primaryClass, series: totalReturn ? [] : sourceSeries,
     format: totalReturn ? percent : format, formatAxis: totalReturn ? percent : formatAxis, niceAxis: true, output: byId('instrument-chart-detail'), selected: instrumentSelected,
     empty: totalReturn ? 'Total return unavailable for this period; check holdings and saved prices.' : converted && missingFx ? 'No converted prices available; exchange rates are missing.' : 'No stored quotes in the selected period.',
     title: totalReturn ? `Holding total return in ${report.currency}` : `Price history in ${currency || 'instrument units'}`,
     domain: [report.period.openingDate, report.period.closingDate],
     onSelect: index => { instrumentSelected = index; saveEntryState(); } });
+  const lastEntry = entries.at(-1);
+  if (!totalReturn && lastEntry?.date === report.period.closingDate && Number.isFinite(lastEntry.value)
+      && instrumentChart.svg.querySelector('.instrument-entry')) {
+    instrumentChart.svg.append(svgElement('circle', { cx: instrumentChart.x(seriesTime(lastEntry.date)),
+      cy: instrumentChart.y(lastEntry.value), r: 3, class: 'instrument-entry-end' }));
+  }
   renderInstrumentEvents(instrument.events || []);
   if (focusedEvent) [...instrumentChart.svg.querySelectorAll('[data-event-key]')].find(element => element.dataset.eventKey === focusedEvent)?.focus({ preventScroll: true });
 }
@@ -2796,7 +2818,7 @@ class TimeSeriesChart {
     } else this.dot.setAttribute('visibility', 'hidden');
     const detail = `${(this.config.formatDate || dateLabel)(point.date)} · ${Number.isFinite(point.value) ? this.config.format(point.value) : 'Unavailable'}`;
     const seriesDetails = (this.config.series || []).map(series => {
-      const sample = series.points.find(candidate => candidate.date === point.date);
+      const sample = series.sampleAt ? series.sampleAt(point.date) : series.points.find(candidate => candidate.date === point.date);
       return sample && Number.isFinite(sample.value) ? `${series.name}: ${this.config.format(sample.value)}` : null;
     }).filter(Boolean);
     const exact = [detail, ...seriesDetails, this.config.extraDetail?.(this.index)].filter(Boolean).join(' · ');

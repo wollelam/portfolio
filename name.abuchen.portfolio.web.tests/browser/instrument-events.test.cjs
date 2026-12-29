@@ -24,11 +24,22 @@ const assets = path.resolve(__dirname, '../../name.abuchen.portfolio.web/src/nam
     // Controlled event/return fixture verifies rendering independently of portfolio contents.
     await page.evaluate(() => {
       const i = report.instrument, date = report.today;
+      i.entryPrices = [
+        { date: report.period.openingDate, shares: 1, nativePrice: 100 * i.quoteScale, reportingPrice: 95 * i.quoteScale },
+        { date: report.day.openingDate, shares: 2, nativePrice: 110 * i.quoteScale, reportingPrice: 105 * i.quoteScale }
+      ];
       i.events = [{ date, kind: 'dividend', label: 'Dividend payment: gross EUR 12, net EUR 10, taxes EUR 2' }, { date, kind: 'buy', label: 'Buy 5 shares' }, { date, kind: 'sell', label: 'Sell 2 shares' }, { date, kind: 'corporate', label: 'Stock split 2:1' }];
       i.totalReturn = [{ date: report.period.openingDate, value: 0 }, { date, value: .125 }];
       renderInstrument(i);
     });
     assert.equal(await page.locator('.instrument-event').count(), 4);
+    assert.equal(await page.locator('.instrument-entry').count(), 1);
+    assert.equal(await page.locator('.instrument-buy-date').count(), 0);
+    const pathData = await page.locator('.instrument-entry').getAttribute('d');
+    const levels = [...pathData.matchAll(/M[\d.]+,([\d.]+) L[\d.]+,([\d.]+)/g)];
+    assert.equal(levels.length, 2);
+    assert(levels.every(match => match[1] === match[2]));
+    assert.notEqual(levels[0][1], levels[1][1]);
     await page.locator('.event-dividend').focus();
     assert.match(await page.locator('#instrument-event-detail').innerText(), /gross EUR 12.*taxes EUR 2/);
     await page.keyboard.press('Enter');
@@ -36,6 +47,7 @@ const assets = path.resolve(__dirname, '../../name.abuchen.portfolio.web/src/nam
     assert.equal(await page.locator('.instrument-event').count(), 2);
     await page.locator('[data-instrument-chart="return"]').click();
     assert.equal(await page.evaluate(() => instrumentChart.points.at(-1).value), .125);
+    assert.equal(await page.locator(".instrument-entry, .instrument-buy-date").count(), 0);
     assert.match(await page.locator('#instrument-chart-explanation').innerText(), /time-weighted.*saved prices/);
     assert(await page.locator('#instrument-currency-choice').isHidden());
     await page.locator('[data-instrument-chart="price"]').click();

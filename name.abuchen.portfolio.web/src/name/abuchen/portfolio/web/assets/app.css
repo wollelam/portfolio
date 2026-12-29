@@ -997,6 +997,8 @@ th[aria-sort="descending"] .sort-button::after { content:' ↓'; opacity:1; }
 .periods { flex-wrap:wrap; }
 
 .capital-line { fill:none; stroke:#a56a16; stroke-width:2.5; stroke-dasharray:7 4; stroke-linecap:round; stroke-linejoin:round; }
+.instrument-entry { fill:none; stroke:#b7791f; stroke-width:2; stroke-dasharray:7 4; pointer-events:none; }
+.instrument-entry-end { fill:#b7791f; pointer-events:none; }
 .legend-capital::before { content:""; display:inline-block; width:18px; border-top:3px dashed #a56a16; margin-right:7px; vertical-align:middle; }
 
 .allocation-timeline { margin:0 26px 20px; padding:18px 20px; background:#f5f7fa; border:1px solid var(--border); border-radius:10px; }

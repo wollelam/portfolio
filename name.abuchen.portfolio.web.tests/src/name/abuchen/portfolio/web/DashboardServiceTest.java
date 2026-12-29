@@ -619,6 +619,28 @@ public class DashboardServiceTest
     }
 
     @Test
+    public void entryPriceWeightsEarlierPurchasesOutsideChartPeriod() throws Exception
+    {
+        var loaded = DemoPortfolio.create(end);
+        var client = loaded.client();
+        var security = client.getSecurities().getFirst();
+        var buy = new BuySellEntry(client.getPortfolios().getFirst(), client.getAccounts().getFirst());
+        buy.setType(PortfolioTransaction.Type.BUY);
+        buy.setDate(end.atTime(12, 0));
+        buy.setSecurity(security);
+        buy.setShares(Values.Share.factorize(100));
+        buy.setMonetaryAmount(Money.of("EUR", Values.Amount.factorize(14000)));
+        buy.insert();
+
+        var service = new DashboardService(loaded, clock, List.of());
+        var detail = service.dashboard(end.minusMonths(1), end, null, security.getUUID()).instrument();
+        assertEquals(end.minusMonths(1).toString(), detail.entryPrices().getFirst().date());
+        assertEquals(Values.Quote.factorize(100), detail.entryPrices().getFirst().nativePrice());
+        assertEquals(end.toString(), detail.entryPrices().getLast().date());
+        assertEquals(Values.Quote.factorize(105), detail.entryPrices().getLast().nativePrice());
+    }
+
+    @Test
     public void instrumentMetricsMatchNativeSecurityPerformanceAndExcludeFutureQuotes() throws Exception
     {
         var loaded = DemoPortfolio.create(end);
@@ -628,6 +650,7 @@ public class DashboardServiceTest
         var from = end.minusMonths(6);
         var service = new DashboardService(loaded, clock, List.of());
         var detail = service.dashboard(from, end, null, security.getUUID()).instrument();
+        assertEquals(Values.Quote.factorize(100), detail.entryPrices().getLast().nativePrice());
         var converter = new CurrencyConverterImpl(new ExchangeRateProviderFactory(loaded.client()), "EUR");
         var record = LazySecurityPerformanceSnapshot.create(loaded.client(), converter, Interval.of(from, end),
                         ClientSnapshot.create(loaded.client(), converter, from),
