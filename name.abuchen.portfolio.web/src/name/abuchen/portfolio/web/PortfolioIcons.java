@@ -25,6 +25,23 @@ final class PortfolioIcons
 {
     private static final String PREFIX = "data:image/png;base64,";
     private static final int MAX_BYTES = 128 * 1024;
+
+    static
+    {
+        // The OSGi context loader exposes service descriptors whose providers ImageIO cannot load.
+        var thread = Thread.currentThread();
+        var originalLoader = thread.getContextClassLoader();
+        try
+        {
+            thread.setContextClassLoader(ClassLoader.getPlatformClassLoader());
+            ImageIO.getUseCache();
+        }
+        finally
+        {
+            thread.setContextClassLoader(originalLoader);
+        }
+    }
+
     private final Map<String, byte[]> images = new HashMap<>();
     private final Map<String, String> urls = new HashMap<>();
 
@@ -121,16 +138,21 @@ final class PortfolioIcons
             {
                 graphics.dispose();
             }
-            var output = new ByteArrayOutputStream();
-            try (var stream = new MemoryCacheImageOutputStream(output))
-            {
-                ImageIO.write(clean, "png", stream);
-            }
-            return output.toByteArray();
+            return encodePng(clean);
         }
         catch (IOException | RuntimeException failure)
         {
             return null;
         }
+    }
+
+    static byte[] encodePng(BufferedImage image) throws IOException
+    {
+        var output = new ByteArrayOutputStream();
+        try (var stream = new MemoryCacheImageOutputStream(output))
+        {
+            ImageIO.write(image, "png", stream);
+        }
+        return output.toByteArray();
     }
 }

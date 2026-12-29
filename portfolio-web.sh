@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-image=portfolio-cli-build:latest
+image=portfolio-cli-build:$(sha256sum "$repo/docker/cli-build/Dockerfile" | cut -c1-16)
 port=${PP_WEB_PORT:-8088}
 poll_seconds=${PP_WEB_POLL_SECONDS:-30}
 state=${PP_WEB_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/portfolio-web}

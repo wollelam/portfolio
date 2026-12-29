@@ -7,7 +7,6 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -22,9 +21,6 @@ import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
-import javax.imageio.ImageIO;
-import javax.imageio.stream.MemoryCacheImageOutputStream;
-
 import org.junit.Test;
 
 import name.abuchen.portfolio.model.Account;
@@ -38,12 +34,7 @@ public class PortfolioIconsTest
     {
         var image = new BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB);
         image.setRGB(0, 0, color);
-        var output = new ByteArrayOutputStream();
-        try (var stream = new MemoryCacheImageOutputStream(output))
-        {
-            ImageIO.write(image, "png", stream);
-        }
-        return "data:image/png;base64," + Base64.getEncoder().encodeToString(output.toByteArray());
+        return "data:image/png;base64," + Base64.getEncoder().encodeToString(PortfolioIcons.encodePng(image));
     }
 
     private PortfolioSource.LoadedPortfolio fixture(LocalDate today, int color) throws Exception
