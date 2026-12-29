@@ -9,7 +9,7 @@ build_image_tag=$(sha256sum "$script_dir/docker/cli-build/Dockerfile" | cut -c1-
 maven_image="$build_image_repository:$build_image_tag"
 maven_image_alias="$build_image_repository:latest"
 runtime_config="$script_dir/name.abuchen.portfolio.cli.tests/target/work/configuration/config.ini"
-launcher=/root/.m2/repository/p2/osgi/bundle/org.eclipse.equinox.launcher/1.7.100.v20251111-0406/org.eclipse.equinox.launcher-1.7.100.v20251111-0406.jar
+launcher=/root/.m2/repository/p2/osgi/bundle/org.eclipse.equinox.launcher/1.8.0.v20260804-1928/org.eclipse.equinox.launcher-1.8.0.v20260804-1928.jar
 
 usage()
 {

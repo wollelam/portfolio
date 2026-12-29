@@ -198,12 +198,6 @@ public class LatestQuoteUpdaterTest
             return super.getLatestQuote(security);
         }
 
-        @Override
-        public int getMaxRateLimitAttempts()
-        {
-            return 1;
-        }
-
         public int getCalls()
         {
             return calls;
