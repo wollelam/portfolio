@@ -18,7 +18,6 @@ import java.util.stream.Collectors;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
@@ -154,11 +153,7 @@ public class UpdatePricesJob extends AbstractClientJob
         Collections.sort(securities, Comparator.comparing(s -> s.getEphemeralData().getFeedLastUpdate().orElse(null),
                         Comparator.nullsFirst(Comparator.naturalOrder())));
 
-        var tasks = new ArrayList<Task>();
-        if (request.isIncludeHistorical())
-            tasks.addAll(prepareHistoricalTasks(request, securities));
-        if (request.isIncludeLatest())
-            tasks.addAll(prepareLatestTasks(request, securities));
+        var tasks = prepareTasks(request, securities);
 
         // after preparing the tasks, fire an update because we may have
         // identified additional skipped instruments because manual updates or
@@ -183,8 +178,6 @@ public class UpdatePricesJob extends AbstractClientJob
         var scheduler = Executors.newSingleThreadScheduledExecutor();
         ScheduledFuture<?> periodicUpdate = null;
         JobGroup jobGroup = new JobGroup(Messages.JobLabelUpdating, 10, jobs.size());
-        boolean cancelRequested = monitor.isCanceled();
-        boolean interrupted = false;
         try
         {
             periodicUpdate = scheduler.scheduleAtFixedRate(() -> {
@@ -217,16 +210,7 @@ public class UpdatePricesJob extends AbstractClientJob
                 job.schedule();
             }
 
-            jobGroup.join(0, monitor);
-        }
-        catch (InterruptedException e) // NOSONAR
-        {
-            cancelRequested = true;
-            interrupted = true;
-        }
-        catch (OperationCanceledException e)
-        {
-            cancelRequested = true;
+            return joinTaskGroup(jobGroup, monitor);
         }
         finally
         {
@@ -234,12 +218,7 @@ public class UpdatePricesJob extends AbstractClientJob
                 periodicUpdate.cancel(false);
             scheduler.shutdownNow();
 
-            cancelRequested |= monitor.isCanceled();
-            if (cancelRequested)
-            {
-                jobGroup.cancel();
-                interrupted |= waitForJobGroup(jobGroup);
-            }
+            markUnfinishedAsSkipped(tasks);
 
             boolean modified = mode == PriceUpdateMode.LIVE
                             ? request.getAndResetUnannouncedModification()
@@ -248,26 +227,59 @@ public class UpdatePricesJob extends AbstractClientJob
                 request.getClient().markDirty();
             fireFinished(request);
         }
-
-        if (interrupted)
-            Thread.currentThread().interrupt();
-        return cancelRequested ? Status.CANCEL_STATUS : Status.OK_STATUS;
     }
 
-    private boolean waitForJobGroup(JobGroup jobGroup)
+    }
+
+    /* package */ static IStatus joinTaskGroup(JobGroup jobGroup, IProgressMonitor monitor)
     {
         boolean interrupted = false;
+        try
+        {
+            jobGroup.join(0, monitor);
+            return Status.OK_STATUS;
+        }
+        catch (OperationCanceledException ignore)
+        {
+            // Canceling the join's monitor does not cancel the group's jobs.
+        }
+        catch (InterruptedException ignore) // NOSONAR
+        {
+            interrupted = true;
+        }
+
+        jobGroup.cancel();
+
+        // Final snapshots and dirty notifications must include all child updates.
         while (true)
         {
             try
             {
-                jobGroup.join(0, new NullProgressMonitor());
-                return interrupted;
+                jobGroup.join(0, null);
+                break;
             }
-            catch (InterruptedException e)
+            catch (InterruptedException ignore) // NOSONAR
             {
                 interrupted = true;
             }
+        }
+
+        if (interrupted)
+            Thread.currentThread().interrupt();
+
+        return Status.CANCEL_STATUS;
+    }
+
+    /**
+     * If the update is canceled, tasks remain that never reach a final status.
+     * Without one, the progress is shown as if the update was still running.
+     */
+    /* package */ static void markUnfinishedAsSkipped(List<Task> tasks)
+    {
+        for (var task : tasks)
+        {
+            if (!task.status.getStatus().isTerminal)
+                task.status.setStatus(UpdateStatus.SKIPPED, null);
         }
     }
 
@@ -276,74 +288,69 @@ public class UpdatePricesJob extends AbstractClientJob
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
     }
 
-    private List<Task> prepareHistoricalTasks(PriceUpdateRequest request, List<Security> securities)
+    /* package */ static List<Task> prepareTasks(PriceUpdateRequest request, List<Security> securities)
     {
         var tasks = new ArrayList<Task>();
 
+        // update the latest price directly after the historical prices: many
+        // feeds answer both from the same response, but cache it only briefly
         for (var security : securities)
         {
-            var status = request.getStatus(security).getHistoricStatus();
-
-            // skip if we previously detected a permanent error, e.g., a 404
-            if (security.getEphemeralData().hasPermanentError())
-            {
-                status.setStatus(UpdateStatus.SKIPPED,
-                                MessageFormat.format(Messages.MsgInstrumentWithConfigurationIssue, security.getName()));
-                continue;
-            }
-
-            var feed = Factory.getQuoteFeedProvider(security.getFeed());
-
-            if (feed == null || QuoteFeed.MANUAL.equals(feed.getId()))
-            {
-                status.setStatus(UpdateStatus.SKIPPED, null);
-            }
-            else
-            {
-                var groupingCriterion = feed.getGroupingCriterion(security);
-                tasks.add(new HistoricalTask(groupingCriterion, feed, status, security));
-            }
+            if (request.isIncludeHistorical())
+                prepareHistoricalTask(request, security).ifPresent(tasks::add);
+            if (request.isIncludeLatest())
+                prepareLatestTask(request, security).ifPresent(tasks::add);
         }
 
         return tasks;
     }
 
-    private List<Task> prepareLatestTasks(PriceUpdateRequest request, List<Security> securities)
+    private static Optional<Task> prepareHistoricalTask(PriceUpdateRequest request, Security security)
     {
-        var tasks = new ArrayList<Task>();
+        var status = request.getStatus(security).getHistoricStatus();
+        var feed = Factory.getQuoteFeedProvider(security.getFeed());
 
-        for (var security : securities)
+        if (markIfSkipped(security, feed, status))
+            return Optional.empty();
+
+        return Optional.of(new HistoricalTask(feed.getGroupingCriterion(security), feed, status, security));
+    }
+
+    private static Optional<Task> prepareLatestTask(PriceUpdateRequest request, Security security)
+    {
+        var status = request.getStatus(security).getLatestStatus();
+
+        // if configured, use feed for latest quotes
+        // otherwise use the default feed used by historical quotes as well
+        String feedId = security.getLatestFeed();
+        if (feedId == null)
+            feedId = security.getFeed();
+
+        var feed = Factory.getQuoteFeedProvider(feedId);
+
+        if (markIfSkipped(security, feed, status))
+            return Optional.empty();
+
+        return Optional.of(new LatestTask(feed.getLatestGroupingCriterion(security), feed, status, security));
+    }
+
+    private static boolean markIfSkipped(Security security, QuoteFeed feed, FeedUpdateStatus status)
+    {
+        // skip if we previously detected a permanent error, e.g., a 404
+        if (security.getEphemeralData().hasPermanentError())
         {
-            var status = request.getStatus(security).getLatestStatus();
-
-            // skip if we previously detected a permanent error, e.g., a 404
-            if (security.getEphemeralData().hasPermanentError())
-            {
-                status.setStatus(UpdateStatus.SKIPPED,
-                                MessageFormat.format(Messages.MsgInstrumentWithConfigurationIssue, security.getName()));
-                continue;
-            }
-
-            // if configured, use feed for latest quotes
-            // otherwise use the default feed used by historical quotes as well
-            String feedId = security.getLatestFeed();
-            if (feedId == null)
-                feedId = security.getFeed();
-
-            var feed = Factory.getQuoteFeedProvider(feedId);
-
-            if (feed == null || QuoteFeed.MANUAL.equals(feed.getId()))
-            {
-                status.setStatus(UpdateStatus.SKIPPED, null);
-            }
-            else
-            {
-                var groupingCriterion = feed.getLatestGroupingCriterion(security);
-                tasks.add(new LatestTask(groupingCriterion, feed, status, security));
-            }
+            status.setStatus(UpdateStatus.SKIPPED,
+                            MessageFormat.format(Messages.MsgInstrumentWithConfigurationIssue, security.getName()));
+            return true;
         }
 
-        return tasks;
+        if (feed == null || QuoteFeed.MANUAL.equals(feed.getId()))
+        {
+            status.setStatus(UpdateStatus.SKIPPED, null);
+            return true;
+        }
+
+        return false;
     }
 
     private void fireProgress(PriceUpdateRequest request)

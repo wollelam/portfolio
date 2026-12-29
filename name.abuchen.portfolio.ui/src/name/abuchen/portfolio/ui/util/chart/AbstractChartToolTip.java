@@ -15,6 +15,7 @@ import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swtchart.Chart;
 
 import name.abuchen.portfolio.ui.UIConstants;
+import name.abuchen.portfolio.ui.util.Colors;
 
 public abstract class AbstractChartToolTip implements Listener
 {
@@ -43,6 +44,13 @@ public abstract class AbstractChartToolTip implements Listener
     public void setActive(boolean isActive)
     {
         this.isActive = isActive;
+
+        if (!isActive)
+        {
+            // the SWT.MouseUp that closes the tool tip is no longer received
+            showToolTip = false;
+            closeToolTip();
+        }
     }
 
     public void reset()
@@ -55,6 +63,15 @@ public abstract class AbstractChartToolTip implements Listener
     protected abstract Object getFocusObjectAt(Event event);
 
     protected abstract void createComposite(Composite parent);
+
+    /**
+     * Updates the controls in place. Returns <code>false</code> if they have to
+     * be re-created instead.
+     */
+    protected boolean updateContent()
+    {
+        return false;
+    }
 
     protected Chart getChart()
     {
@@ -115,7 +132,7 @@ public abstract class AbstractChartToolTip implements Listener
     private Point createAndMeasureTooltip()
     {
         createComposite(tip);
-        tip.layout();
+        tip.layout(true, true);
         return tip.computeSize(SWT.DEFAULT, SWT.DEFAULT);
     }
 
@@ -133,11 +150,17 @@ public abstract class AbstractChartToolTip implements Listener
         tip.setLayout(new FillLayout());
         tip.setData(UIConstants.CSS.CLASS_NAME, "tooltip"); //$NON-NLS-1$
 
+        // CSS comes after the shell is created: until then gaps paint black
+        tip.setBackground(Colors.theme().defaultBackground());
+
         Point size = createAndMeasureTooltip();
         Rectangle bounds = calculateBounds(event, size);
 
         tip.setBounds(bounds);
         tip.setVisible(true);
+
+        // otherwise the window shows before its children are painted
+        tip.update();
     }
 
     private void moveToolTip(Event event)
@@ -154,16 +177,16 @@ public abstract class AbstractChartToolTip implements Listener
         }
         else if (focusObjectChanged && exists)
         {
-            // delete composite
-            for (Control c : tip.getChildren())
-                c.dispose();
-
-            // re-create labels
             focus = newFocusObject;
-            Point size = createAndMeasureTooltip();
+
+            var size = updateContent() ? relayout() : recreateContent();
 
             Rectangle bounds = calculateBounds(event, size);
-            tip.setBounds(bounds);
+            if (!bounds.equals(tip.getBounds()))
+                tip.setBounds(bounds);
+
+            // a freshly created control stays black until it is painted
+            tip.update();
         }
         else if (focusObjectChanged && !exists)
         {
@@ -173,8 +196,25 @@ public abstract class AbstractChartToolTip implements Listener
         {
             Point size = tip.getSize();
             Rectangle bounds = calculateBounds(event, size);
-            tip.setLocation(new Point(bounds.x, bounds.y));
+
+            var location = tip.getLocation();
+            if (location.x != bounds.x || location.y != bounds.y)
+                tip.setLocation(bounds.x, bounds.y);
         }
+    }
+
+    private Point recreateContent()
+    {
+        for (Control c : tip.getChildren())
+            c.dispose();
+
+        return createAndMeasureTooltip();
+    }
+
+    private Point relayout()
+    {
+        tip.layout(true, true);
+        return tip.computeSize(SWT.DEFAULT, SWT.DEFAULT);
     }
 
     private Rectangle calculateBounds(Event event, Point size)
@@ -194,7 +234,7 @@ public abstract class AbstractChartToolTip implements Listener
     protected final Composite getPlotArea()
     {
         if (chart != null)
-            return (Composite) chart.getPlotArea();
+            return (Composite) chart.getPlotArea().getControl();
         else
             throw new IllegalArgumentException("no plot area found"); //$NON-NLS-1$
     }
