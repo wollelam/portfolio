@@ -392,17 +392,21 @@ public class ClientInput
             password = pwdDialog.getPassword().toCharArray();
         }
 
-        clientFile = localFile;
-        label = localFile.getName();
-        if (sharedPortfolioSession != null
-                        && !sharedPortfolioSession.getLocalFile().equals(localFile.toPath().toAbsolutePath().normalize()))
-            sharedPortfolioSession = null;
         char[] pwd = password;
 
         BusyIndicator.showWhile(shell.getDisplay(), () -> {
             try
             {
-                ClientFactory.saveAs(client, clientFile, pwd, flags);
+                ClientFactory.saveAs(client, localFile, pwd, flags);
+
+                // only now: if saving fails, the next save must go to the
+                // previous file
+                clientFile = localFile;
+                label = localFile.getName();
+                if (sharedPortfolioSession != null && !sharedPortfolioSession.getLocalFile()
+                                .equals(localFile.toPath().toAbsolutePath().normalize()))
+                    sharedPortfolioSession = null;
+
                 storePreferences(true);
 
                 broker.post(UIConstants.Event.File.SAVED, clientFile.getAbsolutePath());
