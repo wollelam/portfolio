@@ -2349,6 +2349,7 @@ function renderActivityTable(kind) {
 }
 
 function renderInstrument(instrument) {
+  hideInstrumentTooltip();
   const panel = byId('instrument-panel');
   panel.hidden = !selectedInstrument;
   if (!selectedInstrument) return;
@@ -2449,7 +2450,26 @@ function renderInstrument(instrument) {
     const level = Number.isFinite(latest.value) ? ` · ${format(latest.value)} at period end` : '';
     byId('instrument-chart-explanation').prepend(`Dashed line · Average entry excluding fees and taxes${level}. `);
   }
+  const held = (instrument.entryPrices || []).map(entry => ({ date: entry.date, value: entry.shares / 1e8 }));
+  const peak = Math.max(0, ...held.map(point => point.value));
+  if (peak > 0) {
+    if (held[0].date > report.period.openingDate) held.unshift({ date: report.period.openingDate, value: 0 });
+    if (held.at(-1).date < report.period.closingDate) held.push({ date: report.period.closingDate, value: held.at(-1).value });
+    byId('instrument-chart-explanation').prepend('Purple steps show shares held on the right axis. ');
+  }
+  const shareFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 8 });
+  const enabled = new Set([...document.querySelectorAll('[data-event-kind]:checked')].flatMap(input => input.dataset.eventKind.split(',')));
+  const events = (instrument.events || []).filter(event => enabled.has(event.kind) && event.date >= report.period.openingDate && event.date <= report.period.closingDate)
+    .map(event => {
+      const price = converted ? event.reportingPrice : event.nativePrice;
+      const value = Number.isFinite(price) ? price / instrument.quoteScale : null;
+      return { ...event, value, priceLabel: value == null ? null : format(value), label: value == null ? event.label : `${event.label} · ${format(value)} per share` };
+    });
   instrumentChart.draw({ points: totalReturn ? (instrument.totalReturn || []) : points, primaryClass: totalReturn ? 'chart-line' : primaryClass, series: totalReturn ? [] : sourceSeries,
+    bottomInset: events.some(event => event.kind === 'dividend') ? 8 : 0,
+    axisValues: totalReturn ? [] : events.map(event => event.value),
+    rightAxis: peak > 0 ? { points: held, peak, label: 'Shares', className: 'instrument-held' } : null,
+    extraDetail: index => peak > 0 ? `Shares held: ${shareFormat.format(held.findLast(p => p.date <= instrumentChart.points[index].date)?.value ?? 0)}` : null,
     format: totalReturn ? percent : format, formatAxis: totalReturn ? percent : formatAxis, niceAxis: true, output: byId('instrument-chart-detail'), selected: instrumentSelected,
     empty: totalReturn ? 'Total return unavailable for this period; check holdings and saved prices.' : converted && missingFx ? 'No converted prices available; exchange rates are missing.' : 'No stored quotes in the selected period.',
     title: totalReturn ? `Holding total return in ${report.currency}` : `Price history in ${currency || 'instrument units'}`,
@@ -2461,7 +2481,7 @@ function renderInstrument(instrument) {
     instrumentChart.svg.append(svgElement('circle', { cx: instrumentChart.x(seriesTime(lastEntry.date)),
       cy: instrumentChart.y(lastEntry.value), r: 3, class: 'instrument-entry-end' }));
   }
-  renderInstrumentEvents(instrument.events || []);
+  renderInstrumentEvents(events, totalReturn);
   if (focusedEvent) [...instrumentChart.svg.querySelectorAll('[data-event-key]')].find(element => element.dataset.eventKey === focusedEvent)?.focus({ preventScroll: true });
 }
 
@@ -2470,35 +2490,120 @@ for (const button of document.querySelectorAll('[data-instrument-chart]')) butto
   instrumentSelected = 0; syncRouteUrl(); renderInstrument(report.instrument);
 });
 for (const input of document.querySelectorAll('[data-event-kind]')) input.addEventListener('change', () => renderInstrument(report.instrument));
-function renderInstrumentEvents(events) {
-  const enabled = new Set([...document.querySelectorAll('[data-event-kind]:checked')].flatMap(input => input.dataset.eventKind.split(',')));
-  const visible = events.filter(event => enabled.has(event.kind) && event.date >= report.period.openingDate && event.date <= report.period.closingDate);
+function hideInstrumentTooltip() {
+  byId('instrument-tooltip').hidden = true;
+}
+
+window.addEventListener('scroll', hideInstrumentTooltip, true);
+window.addEventListener('resize', hideInstrumentTooltip);
+document.addEventListener('keydown', event => { if (event.key === 'Escape') hideInstrumentTooltip(); });
+document.addEventListener('pointerdown', event => {
+  if (!event.target.closest('.instrument-event')) hideInstrumentTooltip();
+});
+
+function summarizeDividends(entries) {
+  if (entries.length < 2 || !entries.every(event => event.details?.type === 'DIVIDEND')) return entries;
+  const totals = new Map();
+  for (const { details } of entries) {
+    const { currency } = details;
+    if (!totals.has(currency)) totals.set(currency, { type: 'DIVIDEND', currency, count: 0, gross: 0, taxes: 0, fees: 0, amount: 0 });
+    const total = totals.get(currency);
+    total.count++;
+    for (const field of ['gross', 'taxes', 'fees', 'amount']) total[field] += details[field];
+  }
+  return [...totals.values()].map(details => {
+    const payments = details.count === 1 ? '1 payment' : `${details.count} payments`;
+    return { kind: 'dividend', date: entries[0].date, details, payments,
+      label: `${payments} · Net dividend ${originalMoney(details.amount, details.currency)}` };
+  });
+}
+
+function showInstrumentTooltip(marker, entries) {
+  const tooltip = byId('instrument-tooltip');
+  tooltip.replaceChildren();
+  tooltip.dataset.kind = entries[0].kind;
+  const add = (parent, tag, value) => {
+    const element = document.createElement(tag);
+    element.textContent = value;
+    parent.append(element);
+    return element;
+  };
+  const titles = { BUY: 'Buy', SELL: 'Sell', DELIVERY_INBOUND: 'Inbound delivery', DELIVERY_OUTBOUND: 'Outbound delivery', DIVIDEND: 'Dividend' };
+  for (const event of entries) {
+    const info = event.details;
+    const header = add(tooltip, 'header', '');
+    add(header, 'strong', titles[info?.type] || (event.kind === 'corporate' ? 'Corporate action' : 'Event'));
+    add(header, 'span', dateLabel(event.date));
+    if (!info) {
+      add(tooltip, 'div', event.label);
+      continue;
+    }
+    add(tooltip, 'small', [event.payments || info.account, info.currency].filter(Boolean).join(' · '));
+    const list = add(tooltip, 'dl', '');
+    const row = (label, value) => { add(list, 'dt', label); add(list, 'dd', value); };
+    const amount = value => originalMoney(value, info.currency);
+    if (info.shares) row('Shares', new Intl.NumberFormat(undefined, { maximumFractionDigits: 8 }).format(info.shares / 1e8));
+    if (event.priceLabel) row('Price per share', event.priceLabel);
+    row(event.kind === 'dividend' ? 'Gross dividend' : 'Gross value', amount(info.gross));
+    if (info.taxes || event.kind === 'dividend') row('Taxes', amount(info.taxes));
+    if (info.fees || event.kind === 'dividend') row('Fees', amount(info.fees));
+    row(({ BUY: 'Total paid', SELL: 'Net proceeds', DIVIDEND: 'Net dividend' })[info.type] || 'Delivery value', amount(info.amount));
+  }
+  tooltip.hidden = false;
+  const anchor = marker.getBoundingClientRect(), box = tooltip.getBoundingClientRect();
+  const left = anchor.left + anchor.width / 2 - box.width / 2;
+  const top = anchor.top >= box.height + 20 ? anchor.top - box.height - 12 : anchor.bottom + 12;
+  tooltip.style.left = `${Math.max(8, Math.min(left, innerWidth - box.width - 8))}px`;
+  tooltip.style.top = `${Math.max(8, Math.min(top, innerHeight - box.height - 8))}px`;
+}
+
+function renderInstrumentEvents(visible, totalReturn) {
   text('instrument-event-detail', visible.length ? 'Focus or select a chart marker for event details.' : 'No enabled events in this period.');
   const list = byId('instrument-events'); list.replaceChildren();
   const groups = new Map();
   for (const event of visible) {
-    const key = `${selectedInstrument}:${event.date}:${event.kind}`;
+    const key = `${selectedInstrument}:${event.date}:${event.kind}:${event.value ?? ""}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(event);
   }
   for (const [key, entries] of groups) {
-    const event = entries[0], label = entries.map(item => item.label).join('; ');
-    const description = `${dateLabel(event.date)} · ${label}`;
-    const row = document.createElement('li'); row.textContent = description; list.append(row);
+    const event = entries[0], summary = summarizeDividends(entries);
+    const description = `${dateLabel(event.date)} · ${summary.map(item => item.label).join('; ')}`;
+    for (const item of entries) {
+      const row = document.createElement('li');
+      row.textContent = [dateLabel(item.date), item.details?.account, item.label].filter(Boolean).join(' · ');
+      list.append(row);
+    }
     if (!instrumentChart.points.some(point => Number.isFinite(point.value)) || !instrumentChart.x || !Number.isFinite(instrumentChart.first)) continue;
     const x = instrumentChart.x(seriesTime(event.date));
-    const lane = ['dividend', 'buy', 'sell', 'corporate'].indexOf(event.kind);
-    const y = instrumentChart.top + 12 + lane * 23;
+    const dividend = event.kind === 'dividend';
+    const lane = ['corporate', 'buy', 'sell'].indexOf(event.kind);
+    const trade = event.kind === 'buy' || event.kind === 'sell';
+    const y = dividend ? instrumentChart.bottom + 12
+      : trade && !totalReturn && event.value != null ? instrumentChart.y(event.value) : instrumentChart.top + 12 + lane * 23;
     const group = svgElement('g', { tabindex: 0, role: 'button', class: `instrument-event event-${event.kind}`, 'aria-label': description, 'data-event-key': key });
-    group.append(svgElement('title', {}, description), svgElement('circle', { cx: x, cy: y, r: 9 }), svgElement('text', { x, y: y + 4, 'text-anchor': 'middle' }, { dividend: 'D', buy: 'B', sell: 'S', corporate: 'C' }[event.kind]));
-    const inspect = () => { selectedInstrumentEvent = key; text('instrument-event-detail', description); };
-    if (selectedInstrumentEvent === key) inspect();
+    group.setAttribute('aria-describedby', 'instrument-tooltip');
+    if (trade) {
+      const offset = event.kind === 'buy' ? 10 : -10;
+      group.append(svgElement('polygon', { points: `${x},${y} ${x - 6},${y + offset} ${x + 6},${y + offset}` }));
+    } else {
+      group.append(svgElement('circle', { cx: x, cy: y, r: dividend ? 7 : 9 }),
+        svgElement('text', { x, y, 'dominant-baseline': 'central', 'text-anchor': 'middle' }, dividend ? 'D' : 'C'));
+    }
+    const inspect = () => {
+      selectedInstrumentEvent = key;
+      text('instrument-event-detail', description);
+      showInstrumentTooltip(group, summary);
+    };
+    if (selectedInstrumentEvent === key) text('instrument-event-detail', description);
+    group.addEventListener('blur', hideInstrumentTooltip);
+    group.addEventListener('pointerleave', event => { if (event.pointerType !== 'touch') hideInstrumentTooltip(); });
     group.addEventListener('focus', inspect); group.addEventListener('pointerenter', inspect);
     group.addEventListener('click', inspect);
     group.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); inspect(); } });
     instrumentChart.svg.append(group);
   }
-  text('instrument-events-count', `${visible.length} events · D dividends (payment date), B buys, S sells, C corporate actions / notes`);
+  text('instrument-events-count', `${visible.length} events · D dividends (payment date), ▲ buys / inbound deliveries, ▼ sells / outbound deliveries, C corporate actions / notes`);
   if (!visible.length) text('instrument-event-detail', 'No enabled events in this period.');
 }
 
@@ -2723,18 +2828,24 @@ class TimeSeriesChart {
     this.timeMap = [];
     this.index = Math.max(0, Math.min(this.points.length - 1, config.selected || 0));
     const svg = this.svg; svg.replaceChildren();
-    svg.setAttribute('aria-labelledby', `${svg.id}-title ${svg.id}-description`);
-    svg.append(svgElement('title', { id: `${svg.id}-title` }, config.title || 'Time series'));
+    if (svg.id === 'instrument-chart') {
+      svg.setAttribute('aria-label', config.title);
+      svg.setAttribute('aria-describedby', `${svg.id}-description`);
+    } else {
+      svg.setAttribute('aria-labelledby', `${svg.id}-title ${svg.id}-description`);
+      svg.append(svgElement('title', { id: `${svg.id}-title` }, config.title || 'Time series'));
+    }
     svg.append(svgElement('desc', { id: `${svg.id}-description` }, config.description || 'Move the pointer over the chart to inspect exact values. Use arrow keys to move between dates.'));
     const mobile = window.matchMedia('(max-width:760px)').matches;
     this.width = config.width || (mobile ? 500 : 800); this.height = config.height || (mobile ? 270 : 300);
     svg.setAttribute('viewBox', `0 0 ${this.width} ${this.height}`);
-    this.left = mobile ? 70 : 85; this.right = this.width - (mobile ? 18 : 25); this.top = 22; this.bottom = this.height - 40;
+    this.left = mobile ? 70 : 85; this.right = this.width - (mobile ? 18 : 25); this.top = 22; this.bottom = this.height - 40 - (config.bottomInset || 0);
+    if (config.rightAxis) this.right = this.width - 76;
     const times = this.points.map(p => seriesTime(p.date));
     this.first = config.domain ? seriesTime(config.domain[0]) : Math.min(...times); this.last = config.domain ? seriesTime(config.domain[1]) : Math.max(...times);
     this.x = time => this.left + (time - this.first) / Math.max(1, this.last - this.first) * (this.right - this.left);
     const series = config.series || [];
-    const values = [...this.points.map(p => p.value), ...series.flatMap(s => s.points.map(p => p.value))]
+    const values = [...this.points.map(p => p.value), ...series.flatMap(s => s.points.map(p => p.value)), ...(config.axisValues || [])]
       .filter(v => Number.isFinite(v));
     if (!this.points.length || !values.length) {
       svg.append(svgElement('text', { x: this.width / 2, y: this.height / 2, 'text-anchor': 'middle', class: 'axis-label' }, config.empty || 'No chart data available.'));
@@ -2766,6 +2877,7 @@ class TimeSeriesChart {
       svg.append(svgElement('text', { x: this.left - 8, y: this.y(value) + 4, 'text-anchor': 'end', class: 'axis-label' }, (config.formatAxis || config.format)(value, step)));
     }
     if (low < 0 && high > 0) svg.append(svgElement('line', { x1: this.left, x2: this.right, y1: this.y(0), y2: this.y(0), class: 'zero-line' }));
+    if (config.rightAxis) this.drawRightAxis(config.rightAxis);
     this.drawPath(this.points, config.primaryClass || 'chart-line');
     for (const item of series) this.drawPath(item.points, item.className || 'benchmark-line', item.step);
     const ticks = mobile ? 3 : 5;
@@ -2787,20 +2899,41 @@ class TimeSeriesChart {
     this.timeMap = times; this.drawSelection();
   }
 
-  drawPath(points, className, step = false) {
+  drawRightAxis({ points, peak, label, className }) {
+    const minimum = Math.min(...points.map(point => point.value));
+    const padding = (peak - minimum) * .12 || peak * .05;
+    const low = Math.max(0, minimum - padding), high = peak + padding;
+    const rawStep = (high - low) / 5;
+    const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+    const step = [1, 2, 2.5, 5, 10].find(n => n * magnitude >= rawStep) * magnitude;
+    const y = value => this.bottom - (value - low) / (high - low) * (this.bottom - this.top);
+    const digits = Math.max(3, Math.ceil(Math.log10(high / step)) + 1);
+    const format = new Intl.NumberFormat(undefined, high < 100000
+      ? { maximumFractionDigits: Math.max(0, 1 - Math.floor(Math.log10(step))) }
+      : { notation: 'compact', maximumSignificantDigits: digits + 1 });
+    const attrs = { x: this.right + 8, class: `axis-label ${className}-label` };
+    this.svg.append(svgElement('text', { ...attrs, y: this.top - 10 }, label));
+    for (let i = Math.ceil(low / step); i <= Math.floor(high / step); i++)
+      this.svg.append(svgElement('text', { ...attrs, y: y(i * step) + 4 }, format.format(i * step)));
+    this.drawPath(points, className, true, y);
+  }
+
+  drawPath(points, className, step = false, y = this.y) {
     let path = '', previous = false;
     for (const point of points) {
       const value = point.value, time = seriesTime(point.date);
       if (!Number.isFinite(value)) { previous = false; continue; }
-      path += previous && step ? `H${this.x(time).toFixed(2)} V${this.y(value).toFixed(2)} ` : `${previous ? 'L' : 'M'}${this.x(time).toFixed(2)},${this.y(value).toFixed(2)} `; previous = true;
+      path += previous && step ? `H${this.x(time).toFixed(2)} V${y(value).toFixed(2)} ` : `${previous ? 'L' : 'M'}${this.x(time).toFixed(2)},${y(value).toFixed(2)} `; previous = true;
     }
     if (path) this.svg.append(svgElement('path', { d: path, class: className }));
   }
 
   pointerSelect(event) {
     if (!this.points?.length || !this.timeMap?.length) return;
-    const bounds = this.svg.getBoundingClientRect();
-    const viewX = (event.clientX - bounds.left) / bounds.width * this.width;
+    // The SVG viewBox excludes CSS padding and may be letterboxed.
+    const transform = this.svg.getScreenCTM();
+    if (!transform) return;
+    const viewX = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse()).x;
     const time = this.first + Math.max(0, Math.min(1, (viewX - this.left) / (this.right - this.left))) * (this.last - this.first);
     let nearest = 0;
     for (let i = 1; i < this.timeMap.length; i++) if (Math.abs(this.timeMap[i] - time) < Math.abs(this.timeMap[nearest] - time)) nearest = i;

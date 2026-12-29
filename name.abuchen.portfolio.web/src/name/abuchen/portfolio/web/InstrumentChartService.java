@@ -36,7 +36,7 @@ final class InstrumentChartService
                     boolean hasPerformanceRecord, boolean heldAtStart, boolean heldAtEnd)
     {
         return new Data(totalReturn(client, security, converter, from, to, hasPerformanceRecord, heldAtStart, heldAtEnd),
-                        events(client, security, from, to));
+                        events(client, security, converter, from, to));
     }
 
     private static List<DashboardService.ReturnPoint> totalReturn(Client client, Security security,
@@ -71,7 +71,29 @@ final class InstrumentChartService
         }
     }
 
-    private static List<DashboardService.ChartEvent> events(Client client, Security security, LocalDate from, LocalDate to)
+    private static DashboardService.EventDetails eventDetails(Transaction transaction, String type, String account)
+    {
+        return new DashboardService.EventDetails(type, account, transaction.getCurrencyCode(), transaction.getShares(),
+                        transaction.getGrossValue().getAmount(), transaction.getUnitSum(Transaction.Unit.Type.TAX).getAmount(),
+                        transaction.getUnitSum(Transaction.Unit.Type.FEE).getAmount(), transaction.getAmount());
+    }
+
+    private static Long tradePrice(PortfolioTransaction trade, CurrencyConverter converter)
+    {
+        if (trade.getShares() <= 0 || trade.getSecurity().getCurrencyCode() == null)
+            return null;
+
+        var currency = converter.getTermCurrency();
+        if (currency.equals(trade.getCurrencyCode()) || (currency.equals(trade.getSecurity().getCurrencyCode())
+                        && trade.getUnit(Transaction.Unit.Type.GROSS_VALUE).isPresent()))
+            return trade.getGrossPricePerShare(converter).getAmount();
+
+        return converter.convertIfAvailable(trade.getDateTime().toLocalDate(), trade.getGrossPricePerShare())
+                        .map(quote -> quote.getAmount()).orElse(null);
+    }
+
+    private static List<DashboardService.ChartEvent> events(Client client, Security security, CurrencyConverter converter,
+                    LocalDate from, LocalDate to)
     {
         var result = new ArrayList<DashboardService.ChartEvent>();
         var acquisitions = new HashMap<String, PortfolioTransaction>();
@@ -104,7 +126,8 @@ final class InstrumentChartService
                     String label = "Dividend payment · gross " + money(gross, transaction.getCurrencyCode()) + " · net "
                                     + money(net, transaction.getCurrencyCode()) + " · tax " + money(taxes, transaction.getCurrencyCode())
                                     + " · fee " + money(fees, transaction.getCurrencyCode());
-                    result.add(new DashboardService.ChartEvent(transaction.getDateTime().toLocalDate().toString(), "dividend", label));
+                    result.add(new DashboardService.ChartEvent(transaction.getDateTime().toLocalDate().toString(),
+                                    "dividend", label, null, null, eventDetails(transaction, "DIVIDEND", account.getName())));
                 }
             }
         }
@@ -128,7 +151,7 @@ final class InstrumentChartService
 
         for (var pair : security.getTransactions(client))
         {
-            if (!(pair.getOwner() instanceof Portfolio) || !(pair.getTransaction() instanceof PortfolioTransaction transaction))
+            if (!(pair.getOwner() instanceof Portfolio portfolio) || !(pair.getTransaction() instanceof PortfolioTransaction transaction))
                 continue;
             var date = transaction.getDateTime().toLocalDate();
             if (!inRange(date, from, to))
@@ -137,15 +160,19 @@ final class InstrumentChartService
                 continue;
             String kind = switch (transaction.getType())
             {
-                case BUY -> "buy";
-                case SELL -> "sell";
+                case BUY, DELIVERY_INBOUND -> "buy";
+                case SELL, DELIVERY_OUTBOUND -> "sell";
                 default -> null;
             };
             if (kind != null)
             {
+                Long nativePrice = security.getCurrencyCode() == null ? null
+                                : tradePrice(transaction, converter.with(security.getCurrencyCode()));
                 result.add(new DashboardService.ChartEvent(date.toString(), kind,
-                                transaction.getType().name() + " · " + Values.Share.format(transaction.getShares())
-                                                + " shares · " + money(transaction.getAmount(), transaction.getCurrencyCode())));
+                                transaction.getType().name().replace('_', ' ') + " · " + Values.Share.format(transaction.getShares())
+                                                + " shares · " + money(transaction.getAmount(), transaction.getCurrencyCode()),
+                                nativePrice, tradePrice(transaction, converter),
+                                eventDetails(transaction, transaction.getType().name(), portfolio.getName())));
             }
         }
 

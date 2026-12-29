@@ -270,12 +270,13 @@
       <section data-page="instrument" id="instrument-panel" class="panel" hidden aria-live="polite">
         <h3>Instrument chart · <span id="instrument-currency"></span></h3>
         <div class="segmented" role="group" aria-label="Instrument chart measure"><button type="button" data-instrument-chart="price" aria-pressed="true">Price</button><button type="button" data-instrument-chart="return" aria-pressed="false">Total return</button></div>
-        <div class="instrument-event-filters" role="group" aria-label="Chart events"><label><input type="checkbox" data-event-kind="dividend" checked> Dividends</label><label><input type="checkbox" data-event-kind="buy,sell" checked> Buys / sells</label><label><input type="checkbox" data-event-kind="corporate" checked> Corporate actions / notes</label></div>
+        <div class="instrument-event-filters" role="group" aria-label="Chart events"><label><input type="checkbox" data-event-kind="dividend" checked> Dividends</label><label><input type="checkbox" data-event-kind="buy,sell" checked> Buys, sells &amp; deliveries</label><label><input type="checkbox" data-event-kind="corporate" checked> Corporate actions / notes</label></div>
         <div id="instrument-currency-choice" class="segmented" role="group" aria-label="Price chart currency" hidden>
           <button type="button" data-instrument-currency="native" aria-pressed="true">Instrument currency</button><button type="button" data-instrument-currency="portfolio" aria-pressed="false">Portfolio currency</button>
         </div>
         <div id="instrument-source-legend" class="instrument-source-legend" aria-label="Price history sources" hidden><span><i class="source-primary"></i>Primary</span><span><i class="source-secondary"></i>Secondary</span></div>
         <svg id="instrument-chart" class="time-series-chart" viewBox="0 0 800 180" role="group" aria-label="Stored instrument price history in instrument currency"></svg>
+        <div id="instrument-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
         <p id="instrument-chart-detail" class="chart-explorer"></p>
         <p id="instrument-fx-note" class="panel-note" hidden></p>
         <p id="instrument-chart-explanation" class="panel-note"></p>

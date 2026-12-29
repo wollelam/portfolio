@@ -159,6 +159,9 @@ the warnings before comparing multi-currency results. Security quotes come from 
 The instrument price chart can switch between the security currency and portfolio reporting
 currency. Each converted point uses the available historical exchange rate on the quote date;
 missing rates leave gaps. The chart shows stored price history, not investment return.
+Both price and total return charts show shares held as a purple step line on the right axis.
+The right axis fits the visible share balances with padding, centering a constant holding.
+Inspect a date to see the exact closing quantity.
 The top-bar filter also applies to instrument positions and activity. Data-quality notices appear
 in the notification menu; marking them read is remembered in the browser for that portfolio.
 
@@ -534,13 +537,19 @@ in portfolio currency, from saved prices and booked activity; it is not a hypoth
 buy-and-hold adjusted-price series. Missing boundary prices or calculation failures leave
 return data unavailable rather than displaying a fabricated zero.
 
-Chart event toggles independently show booked dividend payments (D), buys/sells (B/S), and
-recorded corporate actions or notes (C). Dividend amounts include gross, net, taxes and fees;
-these are payment dates, not inferred ex-dividend dates. Split events and explicitly recorded
+Chart event toggles independently show booked dividend payments (D), buys (green ▲) and sells (red ▼), and
+recorded corporate actions or notes (C). Small purple D markers sit below the plot and above the date labels.
+Dividend details include gross and net amounts, taxes and fees.
+Same-day dividend cards total payments by currency. Event details lists each payment and account.
+Markers use payment dates. Split events and explicitly recorded
 notes come from the portfolio file; validated non-cash spin-offs are corporate markers instead
-of cash dividends or ordinary purchases. Transfers/deliveries are not inferred to be trades.
-Markers are keyboard-focusable and provide details; the expandable event list preserves all
-entries, including dates with no saved quote. Same-day events of the same kind share a marker.
+of cash dividends or ordinary purchases. Inbound and outbound deliveries use buy and sell triangles respectively, with their recorded
+delivery value per share. Internal transfers are excluded.
+Hover, focus or tap a marker for a card showing its account, date and booked amounts.
+Press Escape to dismiss it. The expandable event list preserves all
+entries, including dates with no saved quote. Trade triangles point to the gross execution price
+per share in the selected currency. Same-day trades at different prices have separate markers.
+On the return chart or when a price is unavailable, triangles indicate the trade date only.
 
 Allocation uses a two-position Allocation / Daily performance toggle, persisted in the URL.
 The performance scale saturates at +/-3%, and unavailable returns/cash are gray. Daily returns

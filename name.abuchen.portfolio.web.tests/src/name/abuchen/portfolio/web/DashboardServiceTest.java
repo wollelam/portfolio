@@ -702,7 +702,14 @@ public class DashboardServiceTest
 
         var detail = service(client).dashboard(from, end, null, security.getUUID()).instrument();
         assertEquals(1, detail.events().stream().filter(e -> e.kind().equals("buy")).count());
-        assertTrue(detail.events().stream().anyMatch(e -> e.kind().equals("sell")));
+        var payment = detail.events().stream().filter(e -> e.kind().equals("dividend")).findFirst().orElseThrow().details();
+        assertEquals("Cash", payment.account());
+        assertEquals(1000, payment.gross());
+        assertEquals(800, payment.amount());
+        assertEquals(150, payment.taxes());
+        assertEquals(50, payment.fees());
+        assertEquals(100L * (long) detail.quoteScale(), detail.events().stream().filter(e -> e.kind().equals("buy")).findFirst().orElseThrow().nativePrice().longValue());
+        assertEquals(110L * (long) detail.quoteScale(), detail.events().stream().filter(e -> e.kind().equals("sell")).findFirst().orElseThrow().reportingPrice().longValue());
         assertTrue(detail.events().stream().anyMatch(e -> e.kind().equals("dividend") && e.label().startsWith("Dividend payment")
                         && e.label().contains("gross EUR 10.00")
                         && e.label().contains("net EUR 8.00") && e.label().contains("tax EUR 1.50") && e.label().contains("fee EUR 0.50")));
@@ -710,6 +717,18 @@ public class DashboardServiceTest
         assertTrue(detail.events().stream().anyMatch(e -> e.kind().equals("corporate") && e.label().equals("Stock split · 2:1")));
         assertFalse(detail.events().stream().anyMatch(e -> e.label().contains("Future note")));
         assertTrue(detail.events().stream().allMatch(e -> !LocalDate.parse(e.date()).isBefore(from) && !LocalDate.parse(e.date()).isAfter(end)));
+
+        portfolio.addTransaction(new PortfolioTransaction(from.plusDays(1).atStartOfDay(), "EUR",
+                        Values.Amount.factorize(204), security, Values.Share.factorize(2),
+                        PortfolioTransaction.Type.DELIVERY_INBOUND, 0, 0));
+        portfolio.addTransaction(new PortfolioTransaction(from.plusDays(2).atStartOfDay(), "EUR",
+                        Values.Amount.factorize(105), security, Values.Share.factorize(1),
+                        PortfolioTransaction.Type.DELIVERY_OUTBOUND, 0, 0));
+        var events = service(client).dashboard(from, end, null, security.getUUID()).instrument().events();
+        assertTrue(events.stream().anyMatch(e -> e.kind().equals("buy") && e.label().startsWith("DELIVERY INBOUND")
+                        && e.nativePrice() == Values.Quote.factorize(102)));
+        assertTrue(events.stream().anyMatch(e -> e.kind().equals("sell") && e.label().startsWith("DELIVERY OUTBOUND")
+                        && e.nativePrice() == Values.Quote.factorize(105)));
     }
 
     @Test

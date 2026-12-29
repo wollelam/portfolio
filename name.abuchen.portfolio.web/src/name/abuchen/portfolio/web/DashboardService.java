@@ -64,8 +64,17 @@ final class DashboardService
     {
     }
 
-    record ChartEvent(String date, String kind, String label)
+    record EventDetails(String type, String account, String currency, long shares, long gross, long taxes, long fees,
+                    long amount)
     {
+    }
+
+    record ChartEvent(String date, String kind, String label, Long nativePrice, Long reportingPrice, EventDetails details)
+    {
+        ChartEvent(String date, String kind, String label)
+        {
+            this(date, kind, label, null, null, null);
+        }
     }
 
     record EntryPrice(String date, long shares, long nativePrice, long reportingPrice)
