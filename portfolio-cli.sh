@@ -108,7 +108,7 @@ if [[ "$package_linux" == true ]]; then
         bash -lc 'set -euo pipefail
             Xvfb :99 -screen 0 1280x1024x24 >/tmp/xvfb.log 2>&1 &
             export DISPLAY=:99
-            mvn -q -f portfolio-app/pom.xml -Ppackage-distro -DskipTests install'
+            ./mvnw -q -f portfolio-app/pom.xml -Ppackage-distro -DskipTests install'
 
     package_archive=$(find "$script_dir/portfolio-product/target/products" \
         -maxdepth 1 -type f -name 'PortfolioPerformance-CLI-*-linux.gtk.x86_64.tar.gz' \
@@ -144,7 +144,7 @@ if [[ "$build_linux" == true || "$run_linux" == true ]]; then
         bash -lc 'set -euo pipefail
             Xvfb :99 -screen 0 1280x1024x24 >/tmp/xvfb.log 2>&1 &
             export DISPLAY=:99
-            mvn -q -f portfolio-app/pom.xml -Ppackage-distro -DskipTests package'; then
+            ./mvnw -q -f portfolio-app/pom.xml -Ppackage-distro -DskipTests package'; then
         clear_tmp_build "$build_root"
         rmdir -- "$build_root" 2>/dev/null || true
         exit 1
@@ -175,7 +175,7 @@ if [[ "$rebuild" == true || ! -f "$runtime_config" ]]; then
         -v "$maven_volume:/root/.m2" \
         -w /workspace \
         "$maven_image" \
-        mvn -q -f portfolio-app/pom.xml -Plocal-dev \
+        ./mvnw -q -f portfolio-app/pom.xml -Plocal-dev \
         -pl :portfolio-target-definition,:name.abuchen.portfolio.pdfbox1,:name.abuchen.portfolio.pdfbox3,:name.abuchen.portfolio,:name.abuchen.portfolio.cli,:name.abuchen.portfolio.cli.tests \
         -am verify
 fi

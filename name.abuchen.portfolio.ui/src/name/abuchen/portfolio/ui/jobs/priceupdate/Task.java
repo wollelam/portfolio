@@ -11,8 +11,8 @@ import org.eclipse.core.runtime.Status;
 
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.SecurityProperty;
-import name.abuchen.portfolio.online.QuoteFeed.HistoricalUpdatePolicy;
 import name.abuchen.portfolio.online.QuoteFeed;
+import name.abuchen.portfolio.online.QuoteFeed.HistoricalUpdatePolicy;
 import name.abuchen.portfolio.online.QuoteFeedData;
 import name.abuchen.portfolio.online.QuoteFeedException;
 import name.abuchen.portfolio.ui.PortfolioPlugin;
@@ -155,10 +155,5 @@ abstract class Task
     {
         if (monitor.isCanceled())
             throw new OperationCanceledException();
-    }
-
-    public QuoteFeed getFeed()
-    {
-        return feed;
     }
 }
