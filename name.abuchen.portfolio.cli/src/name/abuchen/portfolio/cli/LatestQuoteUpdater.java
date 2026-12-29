@@ -1,5 +1,6 @@
 package name.abuchen.portfolio.cli;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -17,6 +18,7 @@ import name.abuchen.portfolio.online.QuoteFeed.HistoricalUpdatePolicy;
 import name.abuchen.portfolio.online.QuoteFeedData;
 import name.abuchen.portfolio.online.QuoteFeedException;
 import name.abuchen.portfolio.online.RateLimitExceededException;
+import name.abuchen.portfolio.util.RetryAfter;
 
 /**
  * Updates the historical and latest prices of a client's active securities
@@ -27,13 +29,16 @@ import name.abuchen.portfolio.online.RateLimitExceededException;
  * The updater deliberately performs requests sequentially. Apart from making
  * progress deterministic for a terminal, this avoids bypassing a provider's
  * rate limits. A provider-reported rate limit is retried with its requested
- * delay and configured retry count, matching the UI price-update job. Quote
+ * delay and the same retry limits as the UI price-update job. Quote
  * feeds are resolved through the core {@link Factory} by default, while the
  * alternate constructor makes the service testable and usable with a
  * caller-provided feed registry.
  */
 public final class LatestQuoteUpdater
 {
+    private static final int MAX_RATE_LIMIT_RETRIES = 3;
+    private static final Duration MAX_RETRY_AFTER = Duration.ofMinutes(2).plus(RetryAfter.MARGIN);
+
     /** Receives progress after each security has reached a terminal result. */
     @FunctionalInterface
     public interface ProgressListener
@@ -229,17 +234,17 @@ public final class LatestQuoteUpdater
 
     private QuoteFeedData historicalQuotes(QuoteFeed feed, Security security) throws QuoteFeedException
     {
-        return withRateLimitRetry(feed, () -> feed.getHistoricalQuotes(security, false));
+        return withRateLimitRetry(() -> feed.getHistoricalQuotes(security, false));
     }
 
     private Optional<LatestSecurityPrice> latestQuote(QuoteFeed feed, Security security) throws QuoteFeedException
     {
-        return withRateLimitRetry(feed, () -> feed.getLatestQuote(security));
+        return withRateLimitRetry(() -> feed.getLatestQuote(security));
     }
 
-    private <T> T withRateLimitRetry(QuoteFeed feed, QuoteRequest<T> request) throws QuoteFeedException
+    private <T> T withRateLimitRetry(QuoteRequest<T> request) throws QuoteFeedException
     {
-        int retriesRemaining = feed.getMaxRateLimitAttempts();
+        int retriesRemaining = MAX_RATE_LIMIT_RETRIES;
         while (true)
         {
             try
@@ -248,12 +253,13 @@ public final class LatestQuoteUpdater
             }
             catch (RateLimitExceededException e)
             {
-                if (retriesRemaining-- <= 0 || !e.getRetryAfter().isPositive())
+                var retryAfter = e.getRetryAfter();
+                if (retriesRemaining-- <= 0 || !retryAfter.isPositive() || retryAfter.compareTo(MAX_RETRY_AFTER) > 0)
                     throw e;
 
                 try
                 {
-                    Thread.sleep(e.getRetryAfter().toMillis());
+                    Thread.sleep(retryAfter);
                 }
                 catch (InterruptedException interrupted)
                 {
