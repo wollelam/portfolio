@@ -146,7 +146,7 @@ exec docker run "${run_options[@]}" --init --user "$(id -u):$(id -g)" --entrypoi
     ' -- \
     java -Dosgi.clean=true -Duser.home=/web-state \
     -Dsun.net.client.defaultConnectTimeout=15000 -Dsun.net.client.defaultReadTimeout=30000 \
-    -jar /maven/repository/p2/osgi/bundle/org.eclipse.equinox.launcher/1.7.100.v20251111-0406/org.eclipse.equinox.launcher-1.7.100.v20251111-0406.jar \
+    -jar /maven/repository/p2/osgi/bundle/org.eclipse.equinox.launcher/1.8.0.v20260804-1928/org.eclipse.equinox.launcher-1.8.0.v20260804-1928.jar \
     -data /web-state/workspace \
     -configuration /web-state/configuration \
     -application name.abuchen.portfolio.web.application \
