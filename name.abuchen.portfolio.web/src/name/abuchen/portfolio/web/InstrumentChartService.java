@@ -18,6 +18,7 @@ import name.abuchen.portfolio.model.Transaction;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.snapshot.PerformanceIndex;
+import name.abuchen.portfolio.snapshot.filter.ReadOnlyPortfolio;
 import name.abuchen.portfolio.util.Interval;
 
 /** Native investment return series and booked events for an instrument chart. */
@@ -158,7 +159,8 @@ final class InstrumentChartService
                 continue;
             if (acquisitionTransactionUuids.contains(transaction.getUUID()))
                 continue;
-            String kind = switch (transaction.getType())
+            var type = ReadOnlyPortfolio.originalType(portfolio, transaction);
+            String kind = switch (type)
             {
                 case BUY, DELIVERY_INBOUND -> "buy";
                 case SELL, DELIVERY_OUTBOUND -> "sell";
@@ -169,10 +171,10 @@ final class InstrumentChartService
                 Long nativePrice = security.getCurrencyCode() == null ? null
                                 : tradePrice(transaction, converter.with(security.getCurrencyCode()));
                 result.add(new DashboardService.ChartEvent(date.toString(), kind,
-                                transaction.getType().name().replace('_', ' ') + " · " + Values.Share.format(transaction.getShares())
+                                type.name().replace('_', ' ') + " · " + Values.Share.format(transaction.getShares())
                                                 + " shares · " + money(transaction.getAmount(), transaction.getCurrencyCode()),
                                 nativePrice, tradePrice(transaction, converter),
-                                eventDetails(transaction, transaction.getType().name(), portfolio.getName())));
+                                eventDetails(transaction, type.name(), portfolio.getName())));
             }
         }
 

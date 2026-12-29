@@ -729,6 +729,15 @@ public class DashboardServiceTest
                         && e.nativePrice() == Values.Quote.factorize(102)));
         assertTrue(events.stream().anyMatch(e -> e.kind().equals("sell") && e.label().startsWith("DELIVERY OUTBOUND")
                         && e.nativePrice() == Values.Quote.factorize(105)));
+
+        var filtered = service(client).excluding("a-" + cash.getUUID())
+                        .dashboard(from.minusDays(1), end, null, security.getUUID()).instrument();
+        var types = filtered.events().stream().filter(e -> e.kind().equals("buy") || e.kind().equals("sell"))
+                        .map(e -> e.details().type()).toList();
+        assertEquals(List.of("BUY", "BUY", "DELIVERY_INBOUND", "DELIVERY_OUTBOUND", "SELL"), types);
+        assertTrue(filtered.activity().transactions().stream().anyMatch(t -> t.type().equals(PortfolioTransaction.Type.BUY.toString())));
+        assertTrue(filtered.activity().transactions().stream().anyMatch(t -> t.type().equals(PortfolioTransaction.Type.SELL.toString())));
+        assertEquals(Values.Share.factorize(10), filtered.shares());
     }
 
     @Test

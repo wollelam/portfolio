@@ -72,17 +72,20 @@ async function main() {
       const primary = instrumentChart.points.at(-1), secondary = instrumentChart.config.series[0].points.at(-1);
       const prior = instrumentChart.points.find(point => point.date === report.day.openingDate);
       const secondaryPrior = instrumentChart.config.series[0].points.find(point => point.date === report.day.openingDate);
-      const first = brokerDayPerformance({ uuid, quoteCurrency: 'USD', quoteDate: report.today, shares: 100000000 });
-      const second = brokerDayPerformance({ uuid, quoteCurrency: 'USD', quoteDate: '2026-10-30', shares: 200000000 });
-      return { primary, secondary, prior, secondaryPrior, first, second };
+      const holding = { uuid, type: 'security', quoteCurrency: 'USD', quoteDate: report.today,
+        value: 27200, shares: 3e8, valuationParts: [
+          { value: 9100, shares: 1e8, quoteDate: report.today },
+          { value: 18100, shares: 2e8, quoteDate: '2026-10-30' }
+        ] };
+      const valuation = liveValuation([holding], holding.value);
+      return { primary, secondary, prior, secondaryPrior, total: valuation.total, adjustment: valuation.dailyAdjustments.get(uuid) };
     });
     assert.deepEqual(broker.primary, broker.secondary, 'both source lines end at the same broker price');
     assert.equal(broker.primary.value, 110);
     assert.deepEqual(broker.prior, broker.secondaryPrior, 'both source lines use the same broker previous close');
     assert.equal(broker.prior.value, 100);
-    assert(broker.first && broker.second, 'both source holdings have broker day performance in CHF');
-    assert.equal(broker.first.rate, broker.second.rate, 'source quote dates do not change the broker day return');
-    assert.equal(broker.second.gain, broker.first.gain * 2, 'gain uses each source quantity');
+    assert.equal(broker.total, 29700, 'both source quantities use the current price and CHF rate');
+    assert.equal(broker.adjustment, 2500, 'each source contributes its change from its own booked valuation');
     await page.locator('[data-instrument-currency="portfolio"]').click();
     assert.equal(await page.locator('#instrument-source-legend').isVisible(), true, 'currency toggle keeps both source histories visible');
     assert.equal(await page.locator('#instrument-chart path.instrument-source-secondary').count(), 1);

@@ -246,7 +246,7 @@ public class PortfolioClientFilter implements ClientFilter
                                         account2pseudo.get(crossOwner), portfolio, (Account) crossOwner);
                     else
                         pseudoPortfolio.internalAddTransaction(
-                                        convertTo(t, PortfolioTransaction.Type.DELIVERY_INBOUND, portfolioWeight));
+                                        convertTo(t, PortfolioTransaction.Type.DELIVERY_INBOUND, portfolioWeight), t);
                     break;
                 case TRANSFER_IN:
                     if (portfolios.contains(crossOwner))
@@ -255,7 +255,7 @@ public class PortfolioClientFilter implements ClientFilter
                                         getWeight(portfolio));
                     else
                         pseudoPortfolio.internalAddTransaction(
-                                        convertTo(t, PortfolioTransaction.Type.DELIVERY_INBOUND, portfolioWeight));
+                                        convertTo(t, PortfolioTransaction.Type.DELIVERY_INBOUND, portfolioWeight), t);
                     break;
                 case SELL:
                     if (accounts.contains(crossOwner))
@@ -263,16 +263,16 @@ public class PortfolioClientFilter implements ClientFilter
                                         account2pseudo.get(crossOwner), portfolio, (Account) crossOwner);
                     else
                         pseudoPortfolio.internalAddTransaction(
-                                        convertTo(t, PortfolioTransaction.Type.DELIVERY_OUTBOUND, portfolioWeight));
+                                        convertTo(t, PortfolioTransaction.Type.DELIVERY_OUTBOUND, portfolioWeight), t);
                     break;
                 case TRANSFER_OUT:
                     // regular transfer handled by TRANSFER_IN
                     if (!portfolios.contains(crossOwner))
                         pseudoPortfolio.internalAddTransaction(
-                                        convertTo(t, PortfolioTransaction.Type.DELIVERY_OUTBOUND, portfolioWeight));
+                                        convertTo(t, PortfolioTransaction.Type.DELIVERY_OUTBOUND, portfolioWeight), t);
                     break;
                 case DELIVERY_INBOUND, DELIVERY_OUTBOUND:
-                    pseudoPortfolio.internalAddTransaction(scaled(t, portfolioWeight));
+                    pseudoPortfolio.internalAddTransaction(scaled(t, portfolioWeight), t);
                     break;
                 default:
                     throw new UnsupportedOperationException();
@@ -358,7 +358,7 @@ public class PortfolioClientFilter implements ClientFilter
 
             t.getUnits().forEach(u -> tp.addUnit(ClientFilterHelper.value(u, portfolioWeight.subtract(commonWeight))));
 
-            readOnlyPortfolio.internalAddTransaction(tp);
+            readOnlyPortfolio.internalAddTransaction(tp, t);
         }
     }
 

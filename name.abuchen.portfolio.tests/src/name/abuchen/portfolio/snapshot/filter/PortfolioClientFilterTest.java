@@ -241,6 +241,7 @@ public class PortfolioClientFilterTest
         Portfolio portfolioB = client.getPortfolios().get(1);
 
         PortfolioTransferEntry entry = new PortfolioTransferEntry(portfolioA, portfolioB);
+        entry.setCurrencyCode(CurrencyUnit.EUR);
         entry.setDate(LocalDateTime.parse("2016-04-01T00:00"));
         entry.setAmount(Values.Amount.factorize(10));
         entry.setShares(Values.Share.factorize(1));
@@ -264,6 +265,15 @@ public class PortfolioClientFilterTest
         assertThat(portfolio.getTransactions().stream() //
                         .filter(t -> t.getType() == PortfolioTransaction.Type.DELIVERY_OUTBOUND) //
                         .anyMatch(t -> t.getDateTime().equals(LocalDateTime.parse("2016-04-01T00:00"))), is(true));
+
+        assertThat(portfolio.getTransactions().stream().map(t -> ReadOnlyPortfolio.originalType(portfolio, t)).toList(),
+                        is(List.of(PortfolioTransaction.Type.BUY, PortfolioTransaction.Type.TRANSFER_OUT)));
+
+        var classification = new Classification("equity", "Equity");
+        classification.addAssignment(new Classification.Assignment(client.getSecurities().get(0), HALF));
+        var nested = new ClientClassificationFilter(classification).filter(result).getPortfolios().get(0);
+        assertThat(nested.getTransactions().stream().map(t -> ReadOnlyPortfolio.originalType(nested, t)).toList(),
+                        is(List.of(PortfolioTransaction.Type.BUY, PortfolioTransaction.Type.TRANSFER_OUT)));
 
         // check the other portfolio
         result = new PortfolioClientFilter(Arrays.asList(portfolioB), Collections.emptyList()).filter(client);

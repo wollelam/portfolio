@@ -31,12 +31,23 @@ async function main() {
       const now = new Date().toISOString();
       await route.fulfill({ json: { observedAt: now, liveQuotes: { configured: true, available: true, connected: true,
         mode: 'ibkr', state: 'connected', generatedAt: now, quotes: [{ stale, quote: { key: security?.uuid,
-          currency, symbol: 'TEST', conId: 123, status: 'active', marketDataType: 'delayed', last: price, receivedAt: now } }] } } });
+          currency, symbol: 'TEST', conId: 123, status: 'active', marketDataType: 'delayed', last: price, previousClose: 100, receivedAt: now } }] } } });
     });
     await page.goto(`${base}/#/overview`, { waitUntil: 'networkidle' });
     const panel = page.locator('#daily-performers-panel');
     await page.locator('#daily-gainers-body tr').first().getByRole('link', { name: 'Alpha' }).waitFor();
     assert(await panel.isVisible());
+    const boughtToday = await page.evaluate(() => {
+      const holding = report.holdings[0];
+      const shares = holding.shares;
+      holding.shares = 10e8;
+      try {
+        return dailyPerformerRows([{ uuid: holding.uuid, gain: 0, rate: 0, closingValueReturnFactor: 1 / 109000 }],
+          new Map([[holding.uuid, 1000]]))[0];
+      } finally { holding.shares = shares; }
+    });
+    assert.equal(boughtToday.gain, 1000, 'ten shares bought at 109 and marked at 110 earn 10 regardless of previous close');
+    assert(Math.abs(boughtToday.rate - 1 / 109) < 1e-10);
     assert.equal(dailyRequests, 1, 'the first overview request includes daily rankings');
     assert.equal(await page.locator('#daily-gainers-body tr').count(), 5);
     assert.equal(await page.locator('#daily-losers-body tr').count(), 5);

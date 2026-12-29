@@ -14,6 +14,7 @@ import name.abuchen.portfolio.model.Transaction.Unit.Type;
 import name.abuchen.portfolio.model.TransactionPair;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.Money;
+import name.abuchen.portfolio.snapshot.filter.ReadOnlyPortfolio;
 
 /** Read-only booked security activity, with the same opening-exclusive period as performance. */
 final class SecurityActivityService
@@ -60,7 +61,7 @@ final class SecurityActivityService
             boolean nonCash = transaction instanceof AccountTransaction at && pair.getOwner() instanceof Account cashOwner
                             && NonCashDistributions.isSpinOff(client, cashOwner, at);
             String type = nonCash ? "Spin-off distribution (non-cash)" : transaction instanceof AccountTransaction account ? account.getType().toString()
-                            : ((PortfolioTransaction) transaction).getType().toString();
+                            : ReadOnlyPortfolio.originalType((Portfolio) pair.getOwner(), (PortfolioTransaction) transaction).toString();
             long taxes = transaction.getUnitSum(Type.TAX).getAmount();
             long fees = transaction.getUnitSum(Type.FEE).getAmount();
             var reportingAmount = reportingAmount(converter, date, transaction.getMonetaryAmount());

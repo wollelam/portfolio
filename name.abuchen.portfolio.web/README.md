@@ -111,6 +111,8 @@ such as Pension. Asset class exclusions use the native classification filter, in
 security and cash assignments; its security-only transaction treatment is pre-tax.
 Exclusions apply to native transactions before calculating values, returns, dividends, instrument
 activity, rankings and waterfalls. Securities held outside an excluded account remain in scope.
+Instrument markers and activity use the original booking type even when a filter represents the
+movement as a delivery. Shares and amounts follow the filtered scope.
 Weighted ownership groups retain the complementary share; overlapping exclusions use the largest
 excluded weight once. Benchmarks and FX retain the original portfolio context. Choices travel in
 the URL and survive navigation/reload; **Include all groups** restores the entire portfolio.
@@ -497,9 +499,10 @@ value is not included in the tooltip. Accessible labels are preserved without SV
 that would trigger a second browser-native tooltip.
 
 The daily performance card expands a panel with the five largest security gains and five largest
-losses, ranked by monetary gain in the reporting currency. The native daily breakdown is fetched
-only while expanded (`rankings=day`); live stock/FX valuation deltas are applied from the same
-calculation as the overview total. Closed positions retain native realised results, and missing
+losses, ranked by monetary gain in the reporting currency. The overview requests
+the native daily breakdown with `rankings=day`. Live stock and FX adjustments use the same
+closing valuation as the overview total. The broker's previous close measures price movement
+and does not replace the investor's gain or time-weighted return. Closed positions retain native realised results, and missing
 base metrics remain unavailable. Scope filters and historical dates use their corresponding
 native daily interval. Securities link to their details, and expanding/collapsing is keyboard accessible.
 
@@ -553,4 +556,5 @@ On the return chart or when a price is unavailable, triangles indicate the trade
 
 Allocation uses a two-position Allocation / Daily performance toggle, persisted in the URL.
 The performance scale saturates at +/-3%, and unavailable returns/cash are gray. Daily returns
-use saved prices, including currency effects; tile area remains absolute position value.
+use the Performers calculation with live closing adjustments for today and saved prices for
+historical dates. Tile area remains absolute position value.

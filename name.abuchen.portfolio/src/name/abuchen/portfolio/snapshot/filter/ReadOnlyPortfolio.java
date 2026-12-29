@@ -1,6 +1,8 @@
 package name.abuchen.portfolio.snapshot.filter;
 
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import name.abuchen.portfolio.model.Client;
@@ -10,6 +12,7 @@ import name.abuchen.portfolio.model.PortfolioTransaction;
 public class ReadOnlyPortfolio extends Portfolio
 {
     private final Portfolio source;
+    private final Map<PortfolioTransaction, PortfolioTransaction.Type> originalTypes = new IdentityHashMap<>();
 
     ReadOnlyPortfolio(Portfolio source)
     {
@@ -36,6 +39,22 @@ public class ReadOnlyPortfolio extends Portfolio
     void internalAddTransaction(PortfolioTransaction transaction)
     {
         super.addTransaction(transaction);
+    }
+
+    void internalAddTransaction(PortfolioTransaction transaction, PortfolioTransaction original)
+    {
+        var type = originalType(source, original);
+        if (transaction.getType() != type)
+            originalTypes.put(transaction, type);
+        internalAddTransaction(transaction);
+    }
+
+    /** Returns the booked type even when a filter represents one side of a transaction as a delivery. */
+    public static PortfolioTransaction.Type originalType(Portfolio portfolio, PortfolioTransaction transaction)
+    {
+        return portfolio instanceof ReadOnlyPortfolio filtered
+                        ? filtered.originalTypes.getOrDefault(transaction, transaction.getType())
+                        : transaction.getType();
     }
 
     @Override

@@ -923,16 +923,6 @@ function liveFxRate(currency) {
   return Number.isFinite(rate) && rate > 0 ? { ...result, rate, previousClose: Number.isFinite(previousClose) && previousClose > 0 ? previousClose : null } : null;
 }
 
-function brokerDayPerformance(holding) {
-  const broker = holdingBrokerQuote(holding);
-  if (!broker.quote || !Number.isFinite(broker.quote.previousClose) || broker.quote.previousClose <= 0) return null;
-  const fx = holding.quoteCurrency === report.currency ? { rate: 1, previousClose: 1 } : liveFxRate(holding.quoteCurrency);
-  if (!fx || !Number.isFinite(fx.previousClose) || fx.previousClose <= 0) return null;
-  const current = broker.quote.last * fx.rate, previous = broker.quote.previousClose * fx.previousClose;
-  if (!Number.isFinite(current) || !Number.isFinite(previous) || previous <= 0) return null;
-  return { rate: current / previous - 1, gain: Math.round((current - previous) * holding.shares / 1e8 * 100) };
-}
-
 function renderDailyBreakdown(gain) {
   if (currentRoute !== 'overview') return;
   const inputs = report.dailyAttribution;
@@ -962,12 +952,11 @@ function renderDailyBreakdown(gain) {
     : 'Price and currency inputs unavailable for this period.');
 }
 
-function renderOverviewLive() {
-  if (!report) return;
-  let total = report.totalValue, covered = 0, fundsmithCovered = 0, delayed = 0, fxCovered = 0, delayedFx = 0, staleCount = 0, oldest = null;
+function liveValuation(holdings, savedTotal) {
+  let total = savedTotal, covered = 0, fundsmithCovered = 0, delayed = 0, fxCovered = 0, delayedFx = 0, staleCount = 0, oldest = null;
   let fundsmithDate = null;
   const dailyAdjustments = new Map();
-  for (const holding of report.holdings) {
+  for (const holding of holdings) {
     const fx = report.asOf === report.today && holding.quoteCurrency !== report.currency ? liveFxRate(holding.quoteCurrency) : null;
     const parts = holding.valuationParts?.length ? holding.valuationParts : [holding];
     let value = holding.value, broker = {}, fundsmith = null, adjusted = false;
@@ -1004,6 +993,13 @@ function renderOverviewLive() {
     }
     if (fx) { fxCovered++; if (fx.delayed) delayedFx++; if (fx.stale) staleCount++; if (!oldest || fx.receivedAt < oldest) oldest = fx.receivedAt; }
   }
+  return { total, covered, fundsmithCovered, delayed, fxCovered, delayedFx, staleCount, oldest, fundsmithDate, dailyAdjustments };
+}
+
+function renderOverviewLive() {
+  if (!report) return;
+  const { total, covered, fundsmithCovered, delayed, fxCovered, delayedFx, staleCount, oldest, fundsmithDate, dailyAdjustments }
+    = liveValuation(report.holdings, report.totalValue);
   const totalCell = byId('total-value');
   const basis = JSON.stringify([report.asOf, report.currency, report.scope?.excluded || []]);
   if (totalCell.dataset.basis !== basis) {
@@ -1061,15 +1057,9 @@ function impactCell(row, impact) {
 }
 
 function dailyPerformerRows(securities, adjustments) {
-  const currentHoldings = new Map();
-  if (report.asOf === report.today) {
-    for (const holding of report.holdings) if (holding.uuid && !currentHoldings.has(holding.uuid)) currentHoldings.set(holding.uuid, holding);
-  }
   return securities.map(row => {
     if (!Number.isSafeInteger(row.gain)) return row;
-    const holding = currentHoldings.get(row.uuid);
-    const brokerDay = holding ? brokerDayPerformance(holding) : null;
-    if (brokerDay && Number.isSafeInteger(brokerDay.gain)) return { ...row, gain: brokerDay.gain, rate: brokerDay.rate };
+    // A previous-close move on today's shares would discard intraday trades, income and costs.
     const adjustment = report.asOf === report.today ? adjustments.get(row.uuid) || 0 : 0;
     const rate = adjustment === 0 ? row.rate : Number.isFinite(row.rate) && Number.isFinite(row.closingValueReturnFactor)
       ? row.rate + adjustment * row.closingValueReturnFactor : null;
@@ -1656,12 +1646,13 @@ function renderAllocation() {
   for (const button of document.querySelectorAll('[data-allocation-color]')) button.setAttribute('aria-pressed', String(button.dataset.allocationColor === allocationColor));
   byId('allocation-category-legend').hidden = performanceMode;
   byId('allocation-performance-legend').hidden = !performanceMode;
-  const rates = new Map((report.dailyRankings?.securities || []).map(row => [row.uuid, row.rate]));
+  const adjustments = performanceMode && report.asOf === report.today
+    ? liveValuation(report.holdings, report.totalValue).dailyAdjustments : new Map();
+  const rates = new Map(dailyPerformerRows(report.dailyRankings?.securities || [], adjustments).map(row => [row.uuid, row.rate]));
   const positions = (report.holdings || []).filter(item => Number.isFinite(item.value) && item.value !== 0)
     .map(item => {
-      const brokerDay = item.type === 'security' ? brokerDayPerformance(item) : null;
-      return { ...item, dailyRate: item.type === 'security' ? brokerDay?.rate ?? rates.get(item.uuid) : null,
-        dailySource: brokerDay ? 'IBKR previous close' : 'saved prices' };
+      return { ...item, dailyRate: item.type === 'security' ? rates.get(item.uuid) : null,
+        dailySource: adjustments.has(item.uuid) ? 'intraday estimate' : 'saved prices' };
     }).sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.name.localeCompare(b.name));
   const gross = positions.reduce((sum, item) => sum + Math.abs(item.value), 0);
   if (currentRoute === 'allocation') {

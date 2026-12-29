@@ -256,7 +256,7 @@ public class ClientClassificationFilter implements ClientFilter
             t.getUnits().filter(u -> u.getType() != Unit.Type.TAX)
                             .forEach(u -> tp.addUnit(value(u, securityWeight.subtract(commonWeight))));
 
-            state.asReadOnly(portfolio).internalAddTransaction(tp);
+            state.asReadOnly(portfolio).internalAddTransaction(tp, t);
         }
     }
 
@@ -282,7 +282,7 @@ public class ClientClassificationFilter implements ClientFilter
         // copy all units (except for taxes) over to the new transaction
         t.getUnits().filter(u -> u.getType() != Unit.Type.TAX).forEach(u -> copy.addUnit(value(u, weight)));
 
-        state.asReadOnly(portfolio).internalAddTransaction(copy);
+        state.asReadOnly(portfolio).internalAddTransaction(copy, t);
     }
 
     private AccountTransaction copyWithNote(AccountTransaction source, long amount, AccountTransaction.Type type)

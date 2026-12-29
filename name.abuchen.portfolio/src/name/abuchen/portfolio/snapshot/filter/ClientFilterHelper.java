@@ -59,11 +59,12 @@ import name.abuchen.portfolio.money.Values;
 
         if (sourceWeight > common)
             sourcePortfolio.internalAddTransaction(
-                            excessDelivery(t, PortfolioTransaction.Type.DELIVERY_OUTBOUND, sourceWeight - common));
+                            excessDelivery(t, PortfolioTransaction.Type.DELIVERY_OUTBOUND, sourceWeight - common), t);
 
         if (targetWeight > common)
             targetPortfolio.internalAddTransaction(
-                            excessDelivery(t, PortfolioTransaction.Type.DELIVERY_INBOUND, targetWeight - common));
+                            excessDelivery(t, PortfolioTransaction.Type.DELIVERY_INBOUND, targetWeight - common),
+                            transferEntry.getTargetTransaction());
     }
 
     private static PortfolioTransaction excessDelivery(PortfolioTransaction t, PortfolioTransaction.Type type,
