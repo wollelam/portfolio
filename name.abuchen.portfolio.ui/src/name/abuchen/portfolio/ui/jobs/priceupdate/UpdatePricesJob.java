@@ -229,8 +229,6 @@ public class UpdatePricesJob extends AbstractClientJob
         }
     }
 
-    }
-
     /* package */ static IStatus joinTaskGroup(JobGroup jobGroup, IProgressMonitor monitor)
     {
         boolean interrupted = false;
